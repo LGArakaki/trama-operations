@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0B1220">
+  <meta name="description" content="TRAMA OPERATIONS — Sistema de gestão e controle operacional da TRAMA.">
+  <title>TRAMA OPERATIONS — Gestão Operacional</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./responsive.css">
+</head>
+<body>
+  <div id="sw-update-banner" class="sw-update-banner hidden" role="status" aria-live="polite">
+    <span>Nova versão do TRAMA OPERATIONS disponível.</span>
+    <button type="button" id="sw-reload-btn" class="btn btn-primary btn-sm">Atualizar agora</button>
+  </div>
+
+  <div class="app-shell">
+    <!-- Sidebar Desktop / Drawer Mobile -->
+    <aside id="sidebar" class="sidebar" aria-label="Navegação principal">
+      <div class="sidebar-header">
+        <a href="#dashboard" class="brand" data-route="dashboard">
+          <svg class="brand-mark" width="36" height="36" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="36" height="36" rx="10" fill="#0B1220" stroke="#263449" stroke-width="1.5"/>
+            <path d="M12 12H28M12 28H28M12 12V28M28 12V28" stroke="#2563EB" stroke-width="2" stroke-linecap="round"/>
+            <path d="M20 12V28M12 20H28" stroke="#22D3EE" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/>
+            <circle cx="12" cy="12" r="2.7" fill="#22D3EE"/>
+            <circle cx="28" cy="12" r="2.7" fill="#FFFFFF"/>
+            <circle cx="12" cy="28" r="2.7" fill="#FFFFFF"/>
+            <circle cx="28" cy="28" r="2.7" fill="#22D3EE"/>
+            <circle cx="20" cy="20" r="3.2" fill="#34D399"/>
+          </svg>
+          <span class="brand-text">
+            <span class="brand-name">TRAMA</span>
+            <span class="brand-sub">OPERATIONS</span>
+          </span>
+        </a>
+        <button type="button" id="sidebar-close-btn" class="icon-btn sidebar-close-btn" aria-label="Fechar menu">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-group">
+          <span class="nav-group-label">Visão Geral</span>
+          <button type="button" class="nav-item active" data-route="dashboard">
+            <span class="nav-dot"></span>
+            <span>Dashboard</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label">Operação</span>
+          <button type="button" class="nav-item" data-route="projects">
+            <span class="nav-dot"></span>
+            <span>Projetos</span>
+          </button>
+          <button type="button" class="nav-item" data-route="workflow">
+            <span class="nav-dot"></span>
+            <span>Fluxo Operacional</span>
+          </button>
+          <button type="button" class="nav-item" data-route="tasks">
+            <span class="nav-dot"></span>
+            <span>Tarefas</span>
+          </button>
+          <button type="button" class="nav-item" data-route="pending">
+            <span class="nav-dot"></span>
+            <span>Pendências</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label">Qualidade &amp; Entrega</span>
+          <button type="button" class="nav-item" data-route="audit">
+            <span class="nav-dot"></span>
+            <span>Auditoria</span>
+          </button>
+          <button type="button" class="nav-item" data-route="deliveries">
+            <span class="nav-dot"></span>
+            <span>Entregas</span>
+          </button>
+          <button type="button" class="nav-item" data-route="indicators">
+            <span class="nav-dot"></span>
+            <span>Indicadores</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label">Base &amp; Sistema</span>
+          <button type="button" class="nav-item" data-route="clients">
+            <span class="nav-dot"></span>
+            <span>Clientes</span>
+          </button>
+          <button type="button" class="nav-item" data-route="backup">
+            <span class="nav-dot"></span>
+            <span>Backup e Sistema</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="pwa-status-row">
+          <span id="connection-badge" class="badge badge-success">Online</span>
+          <span class="version-label">v1.0.0</span>
+        </div>
+        <button type="button" id="pwa-install-btn" class="btn btn-secondary-dark btn-sm hidden">
+          Instalar aplicativo
+        </button>
+      </div>
+    </aside>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- Main Area -->
+    <div class="main-wrapper">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="sidebar-toggle-btn" class="icon-btn mobile-menu-btn" aria-label="Abrir menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div>
+            <h1 id="page-title" class="page-title">Dashboard</h1>
+            <p id="page-subtitle" class="page-subtitle">Visão geral operacional da TRAMA</p>
+          </div>
+        </div>
+        <div id="topbar-actions" class="topbar-actions"></div>
+      </header>
+
+      <main id="app-content" class="app-content" tabindex="-1">
+        <div class="loading-state">Carregando sistema operacional...</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal Reutilizável -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title" class="modal-title">Título</h2>
+        <button type="button" id="modal-close-btn" class="icon-btn" aria-label="Fechar janela">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal de Confirmação -->
+  <div id="confirm-overlay" class="modal-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="confirm-title" class="modal-title">Confirmar ação</h2>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message" class="confirm-message"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirm-cancel-btn" class="btn btn-secondary-light">Cancelar</button>
+        <button type="button" id="confirm-ok-btn" class="btn btn-danger">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Scripts Modulares -->
+  <script src="./validation.js"></script>
+  <script src="./database.js"></script>
+  <script src="./ui.js"></script>
+  <script src="./dashboard.js"></script>
+  <script src="./projects.js"></script>
+  <script src="./clients.js"></script>
+  <script src="./workflow.js"></script>
+  <script src="./tasks.js"></script>
+  <script src="./pending.js"></script>
+  <script src="./audit.js"></script>
+  <script src="./deliveries.js"></script>
+  <script src="./indicators.js"></script>
+  <script src="./backup.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

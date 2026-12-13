@@ -1,0 +1,221 @@
+(function (root) {
+  'use strict';
+
+  const PROJECT_STATUSES = ['Planejamento', 'Em andamento', 'Em auditoria', 'Concluído', 'Pausado', 'Arquivado'];
+  const PRIORITIES = ['Baixa', 'Média', 'Alta', 'Crítica'];
+  const TASK_STATUSES = ['Pendente', 'Em andamento', 'Bloqueada', 'Concluída', 'Cancelada'];
+  const PENDING_CATEGORIES = [
+    'Informações ausentes',
+    'Dados inconsistentes',
+    'Problema identificado',
+    'Dependência do cliente',
+    'Problema técnico',
+    'Necessidade de revisão'
+  ];
+  const PENDING_STATUSES = ['Aberta', 'Em tratamento', 'Resolvida'];
+  const AUDIT_DECISIONS = ['Aprovado', 'Reprovado', 'Correção solicitada'];
+  const DELIVERY_STATUSES = ['Em preparação', 'Concluída'];
+
+  const WORKFLOW_STAGES = [
+    { order: 1, key: 'entrada', name: 'Entrada', rule: 'Registrar início e responsável antes de concluir.' },
+    { order: 2, key: 'diagnostico', name: 'Diagnóstico', rule: 'Etapa 1 concluída; registrar início e responsável.' },
+    { order: 3, key: 'arquitetura', name: 'Arquitetura', rule: 'Etapa 2 concluída; registrar início e responsável.' },
+    { order: 4, key: 'estruturacao', name: 'Estruturação', rule: 'Etapa 3 concluída; registrar início e responsável.' },
+    { order: 5, key: 'roteamento', name: 'Roteamento', rule: 'Etapa 4 concluída; registrar início e responsável.' },
+    { order: 6, key: 'operacao', name: 'Operação', rule: 'Etapa 5 concluída; registrar início e responsável.' },
+    { order: 7, key: 'auditoria', name: 'Auditoria', rule: 'Etapa 6 concluída e ao menos 1 auditoria Aprovada sem pendências críticas abertas.' },
+    { order: 8, key: 'conclusao', name: 'Conclusão', rule: 'Etapa 7 concluída e ao menos 1 entrega marcada como Concluída.' }
+  ];
+
+  function escapeHTML(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function generateId(prefix) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
+    return `${prefix}-${y}${m}${d}-${rand}`;
+  }
+
+  function isValidEmail(email) {
+    if (!email) return true;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim());
+  }
+
+  function isValidDateString(str) {
+    if (!str) return false;
+    const d = new Date(str);
+    return !Number.isNaN(d.getTime());
+  }
+
+  function isOverdue(deadline, status, closedStatuses = ['Concluído', 'Concluída', 'Cancelada', 'Arquivado', 'Resolvida']) {
+    if (!deadline || closedStatuses.includes(status)) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const due = new Date(`${deadline}T00:00:00`);
+    return !Number.isNaN(due.getTime()) && due < today;
+  }
+
+  function validateProject(data) {
+    const errors = [];
+    if (!data.id || !String(data.id).trim()) errors.push('ID do projeto é obrigatório.');
+    if (!data.name || String(data.name).trim().length < 2) errors.push('Nome do projeto deve ter ao menos 2 caracteres.');
+    if (!data.service || !String(data.service).trim()) errors.push('Serviço é obrigatório.');
+    if (!data.deadline || !isValidDateString(data.deadline)) errors.push('Prazo válido é obrigatório.');
+    if (!PRIORITIES.includes(data.priority)) errors.push('Prioridade inválida.');
+    if (!PROJECT_STATUSES.includes(data.status)) errors.push('Status inválido.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateClient(data) {
+    const errors = [];
+    if (!data.id || !String(data.id).trim()) errors.push('ID do cliente é obrigatório.');
+    if (!data.name || String(data.name).trim().length < 2) errors.push('Nome ou razão social é obrigatório.');
+    if (data.email && !isValidEmail(data.email)) errors.push('E-mail informado é inválido.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateTask(data) {
+    const errors = [];
+    if (!data.id || !String(data.id).trim()) errors.push('ID da tarefa é obrigatório.');
+    if (!data.projectId) errors.push('Projeto associado é obrigatório.');
+    if (!data.title || String(data.title).trim().length < 2) errors.push('Título da tarefa é obrigatório.');
+    if (!PRIORITIES.includes(data.priority)) errors.push('Prioridade inválida.');
+    if (!TASK_STATUSES.includes(data.status)) errors.push('Status inválido.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validatePending(data) {
+    const errors = [];
+    if (!data.id || !String(data.id).trim()) errors.push('ID da pendência é obrigatório.');
+    if (!data.projectId) errors.push('Projeto relacionado é obrigatório.');
+    if (!data.description || String(data.description).trim().length < 3) errors.push('Descrição da pendência é obrigatória.');
+    if (!PENDING_CATEGORIES.includes(data.category)) errors.push('Categoria inválida.');
+    if (!PRIORITIES.includes(data.priority)) errors.push('Prioridade inválida.');
+    if (!PENDING_STATUSES.includes(data.status)) errors.push('Status inválido.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateAudit(data) {
+    const errors = [];
+    if (!data.id || !String(data.id).trim()) errors.push('ID da auditoria é obrigatório.');
+    if (!data.projectId) errors.push('Projeto é obrigatório.');
+    if (!data.itemChecked || String(data.itemChecked).trim().length < 2) errors.push('Item verificado é obrigatório.');
+    if (!AUDIT_DECISIONS.includes(data.decision)) errors.push('Decisão da auditoria é inválida.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateDelivery(data) {
+    const errors = [];
+    if (!data.id || !String(data.id).trim()) errors.push('ID da entrega é obrigatório.');
+    if (!data.projectId) errors.push('Projeto é obrigatório.');
+    if (!data.contentSummary || String(data.contentSummary).trim().length < 3) errors.push('Descrição do conteúdo entregue é obrigatória.');
+    if (!data.deliveryDate || !isValidDateString(data.deliveryDate)) errors.push('Data da entrega válida é obrigatória.');
+    if (!DELIVERY_STATUSES.includes(data.status)) errors.push('Status da entrega inválido.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateStageCompletion(stage, allStages, projectAudits, projectPendings, projectDeliveries) {
+    const errors = [];
+    if (!stage) {
+      return { valid: false, errors: ['Etapa não encontrada.'] };
+    }
+    if (stage.status === 'bloqueada') {
+      errors.push('Etapa está marcada como bloqueada. Desbloqueie antes de concluir.');
+    }
+    if (!stage.startedAt) {
+      errors.push('É obrigatório registrar o início da etapa antes de concluí-la.');
+    }
+    if (!stage.responsible || !String(stage.responsible).trim()) {
+      errors.push('É obrigatório informar o responsável pela etapa.');
+    }
+    if (stage.order > 1) {
+      const prev = allStages.find((s) => s.order === stage.order - 1);
+      if (!prev || prev.status !== 'concluida') {
+        errors.push(`A etapa anterior (${stage.order - 1}) precisa estar concluída.`);
+      }
+    }
+    if (stage.order === 7) {
+      const hasApprovedAudit = (projectAudits || []).some((a) => a.decision === 'Aprovado');
+      if (!hasApprovedAudit) {
+        errors.push('Etapa 7 (Auditoria) exige ao menos 1 verificação registrada como Aprovado.');
+      }
+      const hasCriticalOpen = (projectPendings || []).some(
+        (p) => p.status !== 'Resolvida' && p.priority === 'Crítica'
+      );
+      if (hasCriticalOpen) {
+        errors.push('Existem pendências críticas abertas impedindo a conclusão da Auditoria.');
+      }
+    }
+    if (stage.order === 8) {
+      const hasConcludedDelivery = (projectDeliveries || []).some((d) => d.status === 'Concluída');
+      if (!hasConcludedDelivery) {
+        errors.push('Etapa 8 (Conclusão) exige ao menos 1 entrega registrada como Concluída.');
+      }
+    }
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateBackupPayload(payload) {
+    const errors = [];
+    if (!payload || typeof payload !== 'object') {
+      return { valid: false, errors: ['Arquivo JSON inválido.'] };
+    }
+    if (payload.app !== 'TRAMA_OPERATIONS') {
+      errors.push('Arquivo não pertence ao sistema TRAMA OPERATIONS.');
+    }
+    if (typeof payload.dbVersion !== 'number' || payload.dbVersion < 1) {
+      errors.push('Versão de banco inválida no arquivo de backup.');
+    }
+    const requiredStores = ['projects', 'clients', 'workflow_stages', 'tasks', 'pending_items', 'audits', 'deliveries'];
+    if (!payload.data || typeof payload.data !== 'object') {
+      errors.push('Estrutura "data" ausente no backup.');
+    } else {
+      for (const store of requiredStores) {
+        if (!Array.isArray(payload.data[store])) {
+          errors.push(`Coleção "${store}" ausente ou inválida no backup.`);
+        }
+      }
+    }
+    return { valid: errors.length === 0, errors };
+  }
+
+  const api = {
+    PROJECT_STATUSES,
+    PRIORITIES,
+    TASK_STATUSES,
+    PENDING_CATEGORIES,
+    PENDING_STATUSES,
+    AUDIT_DECISIONS,
+    DELIVERY_STATUSES,
+    WORKFLOW_STAGES,
+    escapeHTML,
+    generateId,
+    isValidEmail,
+    isValidDateString,
+    isOverdue,
+    validateProject,
+    validateClient,
+    validateTask,
+    validatePending,
+    validateAudit,
+    validateDelivery,
+    validateStageCompletion,
+    validateBackupPayload
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else {
+    root.TramaValidation = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
