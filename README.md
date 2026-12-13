@@ -1,19 +1,18 @@
-# TRAMA OPERATIONS (v1.0.1)
+# TRAMA OPERATIONS (v1.0.2)
 
 Sistema de gestão e controle operacional da **TRAMA**, desenvolvido como PWA instalável com armazenamento local estruturado em **IndexedDB**.
 
-## Novidades da Versão v1.0.1
+## Novidades da Versão v1.0.2
 
-- **Service Worker seguro (`sw.js`):** Limpeza restrita ao prefixo exclusivo `trama-ops-` sem afetar caches de outras aplicações na mesma origem, com tratamento resiliente de falhas de cache.
-- **Backup e restauração blindados:** Validação integral de schema, tipos, unicidade de IDs e integridade referencial antes de restaurar; resumo de registros por coleção; cópia de segurança prévia e transação única IndexedDB com rollback automático.
-- **Integridade relacional e duplicidade:** `addUnique()` baseado na restrição nativa de chave primária (`ConstraintError`) do IndexedDB e verificação de existência de projetos/clientes vinculados.
-- **Fluxo operacional:** Confirmação obrigatória ao reabrir etapa já concluída, preservação do histórico anterior e exigência de nova validação para reconcluir.
-- **Indicadores:** Renomeação de "Taxa de Retrabalho" para **Taxa de Auditorias com Correção**.
+- **Fonte única de versão (`version.js`):** A versão `1.0.2` é centralizada em `version.js` e consumida por `index.html` (`app.js`), `sw.js`, `database.js` e `backup.js`, eliminando divergências entre interface, cache e exportação.
+- **Cópia de segurança pré-restauração aprimorada:** Antes de substituir os dados, o sistema gera a cópia de segurança, dispara o download imediato para a pasta local do usuário e persiste uma cópia no store `meta` do IndexedDB para recuperação posterior.
+- **Proteção contra exclusão de projetos dependentes:** `deleteProjectSafely()` bloqueia a exclusão de projetos que possuam registros em `workflow_stages`, `tasks`, `pending_items`, `audits` ou `deliveries`, orientando o uso do arquivamento.
+- **Política explícita de compatibilidade de backups:** `validation.js` distingue backups compatíveis (`1.0.2`), versões anteriores compatíveis (`1.0.0`, `1.0.1`), versões futuras não suportadas e arquivos inválidos.
 
 ## Estrutura de Arquivos (Pasta Única / Raiz)
 
 Todos os arquivos residem na raiz para facilitar o deploy direto no GitHub Pages:
-- `index.html`, `manifest.json`, `sw.js`, `README.md`
+- `index.html`, `manifest.json`, `sw.js`, `version.js`, `README.md`
 - `styles.css`, `responsive.css`
 - `icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`
 - `validation.js`, `database.js`, `ui.js`, `dashboard.js`, `projects.js`, `clients.js`, `workflow.js`, `tasks.js`, `pending.js`, `audit.js`, `deliveries.js`, `indicators.js`, `backup.js`, `app.js`
@@ -31,6 +30,6 @@ Todos os arquivos residem na raiz para facilitar o deploy direto no GitHub Pages
 
 ## Publicação no GitHub Pages
 
-1. Envie todos os arquivos para a raiz da branch `main` do repositório `trama-operations`.
-2. Em **Settings > Pages**, selecione **Deploy from a branch** (`main`, pasta `/ (root)`) e salve.
-3. Acesse `https://<seu-usuario>.github.io/trama-operations/`.
+1. Envie todos os arquivos (incluindo `version.js` e `sw.js` atualizados) para a raiz da branch `main` do repositório `trama-operations`.
+2. Em **Settings > Pages**, verifique se o último commit foi publicado em **Deploy from a branch** (`main`, pasta `/ (root)`).
+3. Ao acessar `https://<seu-usuario>.github.io/trama-operations/`, caso o navegador ainda exiba cache antigo, clique em **"Atualizar agora"** no banner do PWA ou recarregue com limpeza de cache.

@@ -125,6 +125,11 @@
   }
 
   async function bootstrap() {
+    const versionEl = document.getElementById('app-version-label');
+    if (versionEl) {
+      versionEl.textContent = `v${root.TRAMA_VERSION || '1.0.2'}`;
+    }
+
     await root.TramaDB.openDatabase();
 
     document.querySelectorAll('[data-route]').forEach((el) => {

@@ -1,9 +1,12 @@
+importScripts('./version.js');
+
 const CACHE_PREFIX = 'trama-ops-';
-const CACHE_VERSION = `${CACHE_PREFIX}v1.0.1`;
+const CACHE_VERSION = `${CACHE_PREFIX}v${self.TRAMA_VERSION}`;
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './version.js',
   './styles.css',
   './responsive.css',
   './validation.js',

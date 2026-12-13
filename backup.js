@@ -5,8 +5,6 @@
   const UI = root.TramaUI;
   const V = root.TramaValidation;
 
-  let lastSafetySnapshot = null;
-
   function triggerJsonDownload(payload, filename) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -16,7 +14,6 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    // Aguarda tempo suficiente para o navegador iniciar o download antes de revogar a URL
     setTimeout(() => {
       URL.revokeObjectURL(url);
     }, 1500);
@@ -25,14 +22,21 @@
   async function render(container, topbarActions) {
     topbarActions.innerHTML = '';
 
-    const snapshot = await DB.exportAllData();
+    const [snapshot, savedSafety] = await Promise.all([
+      DB.exportAllData(),
+      DB.getPreRestoreSnapshot()
+    ]);
     const counts = snapshot.counts;
 
     const swSupported = 'serviceWorker' in navigator;
     let swState = 'Não suportado';
     if (swSupported) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      swState = reg?.active ? 'Ativo (Offline pronto)' : 'Registrando / Aguardando';
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        swState = reg?.active ? 'Ativo (Offline pronto)' : 'Registrando / Aguardando';
+      } catch (_) {
+        swState = 'Indisponível neste contexto';
+      }
     }
 
     container.innerHTML = `
@@ -42,7 +46,7 @@
             <h2 class="card-title">Backup e Restauração (JSON)</h2>
           </div>
           <p style="font-size: 0.875rem; color: var(--color-text-muted); margin-bottom: 16px;">
-            Exporte todos os dados locais do IndexedDB em um arquivo JSON estruturado para segurança ou migração futura.
+            Exporte todos os dados locais do IndexedDB em JSON. Antes de qualquer restauração, o sistema gera e baixa automaticamente uma cópia de segurança do estado atual.
           </p>
           <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;">
             <button type="button" class="btn btn-primary" id="backup-export-btn">Exportar Backup JSON</button>
@@ -56,10 +60,16 @@
             <strong>${counts.tasks}</strong> tarefas, <strong>${counts.pending_items}</strong> pendências,
             <strong>${counts.audits}</strong> auditorias, <strong>${counts.deliveries}</strong> entregas.
           </div>
-          ${lastSafetySnapshot ? `
-            <div class="notice-box notice-warning" style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-              <span>Cópia de segurança pré-restauração disponível (${UI.formatDateTime(lastSafetySnapshot.exportedAt)}).</span>
-              <button type="button" class="btn btn-secondary-light btn-sm" id="backup-download-safety-btn">Baixar cópia anterior</button>
+          ${savedSafety ? `
+            <div class="notice-box notice-warning" style="margin-top: 12px; display: flex; flex-direction: column; gap: 8px;">
+              <span>
+                <strong>Cópia de segurança pré-restauração salva localmente</strong> (${UI.formatDateTime(savedSafety.exportedAt)}).
+                Guarde o arquivo baixado na pasta de Downloads ou nuvem pessoal para recuperação externa.
+              </span>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="btn btn-secondary-light btn-sm" id="backup-download-safety-btn">Baixar cópia anterior</button>
+                <button type="button" class="btn btn-secondary-light btn-sm" id="backup-restore-safety-btn">Restaurar cópia anterior</button>
+              </div>
             </div>
           ` : ''}
         </section>
@@ -100,17 +110,35 @@
         const filename = `trama-operations-backup-${new Date().toISOString().slice(0, 10)}.json`;
         triggerJsonDownload(payload, filename);
         await DB.logActivity('system', 'backup', 'Backup exportado', filename);
-        UI.showToast('Backup JSON exportado com sucesso.', 'success');
+        UI.showToast('Backup JSON exportado. Guarde o arquivo na sua pasta de Downloads ou nuvem pessoal.', 'success');
       } catch (err) {
         UI.showToast(err.message || 'Falha ao exportar backup.', 'error');
       }
     });
 
     document.getElementById('backup-download-safety-btn')?.addEventListener('click', () => {
-      if (!lastSafetySnapshot) return;
+      if (!savedSafety) return;
       const filename = `trama-operations-seguranca-${new Date().toISOString().slice(0, 10)}.json`;
-      triggerJsonDownload(lastSafetySnapshot, filename);
-      UI.showToast('Cópia de segurança baixada.', 'success');
+      triggerJsonDownload(savedSafety, filename);
+      UI.showToast('Cópia de segurança baixada. Guarde em local seguro.', 'success');
+    });
+
+    document.getElementById('backup-restore-safety-btn')?.addEventListener('click', async () => {
+      if (!savedSafety) return;
+      const ok = await UI.confirmAction(
+        'Restaurar cópia de segurança anterior',
+        `Deseja restaurar o estado salvo antes da última importação (${UI.formatDateTime(savedSafety.exportedAt)})?`,
+        'Restaurar cópia'
+      );
+      if (!ok) return;
+      try {
+        await DB.replaceAllData(savedSafety.data);
+        await DB.logActivity('system', 'restore', 'Cópia de segurança restaurada', savedSafety.exportedAt);
+        UI.showToast('Cópia de segurança anterior restaurada.', 'success');
+        render(container, topbarActions);
+      } catch (err) {
+        UI.showToast(`Falha ao restaurar cópia: ${err.message}`, 'error');
+      }
     });
 
     document.getElementById('backup-import-input').addEventListener('change', async (e) => {
@@ -146,28 +174,29 @@
 
       const ok = await UI.confirmAction(
         'Confirmar restauração de backup',
-        `Resumo do arquivo validado: ${summary}. ATENÇÃO: Todos os dados atuais serão substituídos por este backup (uma cópia de segurança do estado atual será mantida para recuperação). Deseja continuar?`,
-        'Substituir e Restaurar'
+        `${check.compatibilityMessage} Resumo: ${summary}. Os dados atuais serão substituídos após o download automático de uma cópia de segurança (guarde-a na sua pasta de Downloads ou nuvem). Continuar?`,
+        'Gerar cópia e Restaurar'
       );
       if (!ok) return;
 
-      // Cria cópia de segurança antes de iniciar a substituição
-      let safetyCopy = null;
+      // 1. Exportar e persistir cópia de segurança antes de alterar qualquer dado
       try {
-        safetyCopy = await DB.exportAllData();
-        lastSafetySnapshot = safetyCopy;
+        const safetyCopy = await DB.exportAllData();
+        await DB.savePreRestoreSnapshot(safetyCopy);
+        const safetyFilename = `trama-operations-copia-seguranca-${new Date().toISOString().slice(0, 10)}.json`;
+        triggerJsonDownload(safetyCopy, safetyFilename);
       } catch (err) {
-        UI.showToast(`Não foi possível criar cópia de segurança prévia: ${err.message}`, 'error');
+        UI.showToast(`Restauração abortada: não foi possível criar a cópia de segurança (${err.message}).`, 'error');
         return;
       }
 
+      // 2. Executar substituição em transação única IndexedDB
       try {
         await DB.replaceAllData(parsed.data);
         await DB.logActivity('system', 'restore', 'Backup restaurado', `${file.name} (${d.projects.length} projetos)`);
-        UI.showToast('Backup restaurado com sucesso em transação única.', 'success');
+        UI.showToast('Backup restaurado! A cópia de segurança anterior foi baixada para sua pasta de Downloads.', 'success');
         render(container, topbarActions);
       } catch (err) {
-        // Em caso de erro, a transação IndexedDB já fez rollback; mantém cópia de segurança acessível
         UI.showToast(`Falha na restauração (dados preservados via rollback): ${err.message}`, 'error');
         render(container, topbarActions);
       }

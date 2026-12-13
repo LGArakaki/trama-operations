@@ -1,9 +1,9 @@
 (function (root) {
   'use strict';
 
-  const DB_NAME = 'trama_operations_db';
-  const DB_VERSION = 1;
-  const APP_VERSION = '1.0.1';
+  const DB_NAME = root.TRAMA_DB_NAME || 'trama_operations_db';
+  const DB_VERSION = root.TRAMA_DB_VERSION || 1;
+  const APP_VERSION = root.TRAMA_VERSION || '1.0.2';
   const STORES = [
     'projects',
     'clients',
@@ -157,6 +157,18 @@
     return withStore(storeName, 'readonly', (store) => store.get(id));
   }
 
+  async function getByIndex(storeName, indexName, value) {
+    const db = await openDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const index = store.index(indexName);
+      const req = index.getAll(value);
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
   async function assertProjectExists(projectId) {
     if (!projectId || !String(projectId).trim()) {
       throw new Error('Projeto associado é obrigatório.');
@@ -186,6 +198,46 @@
     if (['tasks', 'pending_items', 'audits', 'deliveries', 'workflow_stages'].includes(storeName)) {
       await assertProjectExists(record.projectId);
     }
+  }
+
+  async function getProjectDependencies(projectId) {
+    const [stages, tasks, pendings, audits, deliveries] = await Promise.all([
+      getByIndex('workflow_stages', 'projectId', projectId),
+      getByIndex('tasks', 'projectId', projectId),
+      getByIndex('pending_items', 'projectId', projectId),
+      getByIndex('audits', 'projectId', projectId),
+      getByIndex('deliveries', 'projectId', projectId)
+    ]);
+
+    const counts = {
+      workflow_stages: stages.length,
+      tasks: tasks.length,
+      pending_items: pendings.length,
+      audits: audits.length,
+      deliveries: deliveries.length
+    };
+    const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    return { total, counts };
+  }
+
+  async function deleteProjectSafely(projectId) {
+    const project = await getById('projects', projectId);
+    if (!project) {
+      throw new Error('Projeto não encontrado.');
+    }
+    const deps = await getProjectDependencies(projectId);
+    if (deps.total > 0) {
+      const parts = [];
+      if (deps.counts.workflow_stages > 0) parts.push(`${deps.counts.workflow_stages} etapa(s) de fluxo`);
+      if (deps.counts.tasks > 0) parts.push(`${deps.counts.tasks} tarefa(s)`);
+      if (deps.counts.pending_items > 0) parts.push(`${deps.counts.pending_items} pendência(s)`);
+      if (deps.counts.audits > 0) parts.push(`${deps.counts.audits} auditoria(s)`);
+      if (deps.counts.deliveries > 0) parts.push(`${deps.counts.deliveries} entrega(s)`);
+      throw new Error(
+        `Exclusão bloqueada: o projeto possui registros associados (${parts.join(', ')}). Utilize a opção Arquivar para preservar a rastreabilidade.`
+      );
+    }
+    return deleteRecord('projects', projectId);
   }
 
   async function addUnique(storeName, record) {
@@ -248,18 +300,6 @@
     return withStore(storeName, 'readwrite', (store) => store.delete(id));
   }
 
-  async function getByIndex(storeName, indexName, value) {
-    const db = await openDatabase();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readonly');
-      const store = tx.objectStore(storeName);
-      const index = store.index(indexName);
-      const req = index.getAll(value);
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
   async function logActivity(entityType, entityId, action, details) {
     const entry = {
       id: `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
@@ -291,6 +331,19 @@
       counts,
       data
     };
+  }
+
+  async function savePreRestoreSnapshot(snapshot) {
+    return putRecord('meta', {
+      key: 'last_pre_restore_backup',
+      savedAt: new Date().toISOString(),
+      snapshot
+    });
+  }
+
+  async function getPreRestoreSnapshot() {
+    const record = await getById('meta', 'last_pre_restore_backup');
+    return record ? record.snapshot : null;
   }
 
   async function replaceAllData(payloadData) {
@@ -358,11 +411,15 @@
     assertProjectExists,
     assertClientExists,
     verifyRelationshipIntegrity,
+    getProjectDependencies,
+    deleteProjectSafely,
     addUnique,
     putRecord,
     deleteRecord,
     logActivity,
     exportAllData,
+    savePreRestoreSnapshot,
+    getPreRestoreSnapshot,
     replaceAllData,
     clearAllOperationalData
   };

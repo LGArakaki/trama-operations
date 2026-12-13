@@ -143,9 +143,8 @@
             action: 'Projeto criado'
           });
           await DB.addUnique('projects', record);
-          await initProjectWorkflow(record.id);
           await DB.logActivity('project', record.id, 'Projeto criado', `${record.name} (${record.id})`);
-          UI.showToast('Projeto criado e fluxo de 8 etapas inicializado.', 'success');
+          UI.showToast('Projeto criado com sucesso.', 'success');
         }
         UI.closeModal();
         if (onSaved) onSaved();
@@ -198,7 +197,7 @@
         </div>
         <div>
           <div class="detail-item-label">Etapa Atual</div>
-          <div class="detail-item-value">${currentStage ? `${currentStage.order}. ${V.escapeHTML(currentStage.name)}` : '—'}</div>
+          <div class="detail-item-value">${currentStage ? `${currentStage.order}. ${V.escapeHTML(currentStage.name)}` : '1. Entrada (fluxo não iniciado)'}</div>
         </div>
       </div>
 
@@ -375,7 +374,7 @@
             isArchived ? 'Reativar projeto' : 'Arquivar projeto',
             isArchived
               ? `Deseja reativar o projeto "${project.name}" para Planejamento?`
-              : `Deseja arquivar o projeto "${project.name}"? Ele permanecerá no histórico.`,
+              : `Deseja arquivar o projeto "${project.name}"? Ele permanecerá no histórico com todos os seus registros.`,
             isArchived ? 'Reativar' : 'Arquivar'
           );
           if (!ok) return;
@@ -388,20 +387,30 @@
           UI.showToast(isArchived ? 'Projeto reativado.' : 'Projeto arquivado.', 'success');
           reload();
         } else if (action === 'delete') {
+          const deps = await DB.getProjectDependencies(id);
+          if (deps.total > 0) {
+            try {
+              await DB.deleteProjectSafely(id);
+            } catch (err) {
+              UI.showToast(err.message, 'warning');
+            }
+            return;
+          }
+
           const ok = await UI.confirmAction(
-            'Excluir projeto permanentemente',
-            `Tem certeza que deseja excluir "${project.name}" (${project.id})? Esta ação remove também suas etapas de fluxo.`,
+            'Excluir projeto sem dependências',
+            `Tem certeza que deseja excluir "${project.name}" (${project.id})? Esta ação é irreversível.`,
             'Excluir'
           );
           if (!ok) return;
-          await DB.deleteRecord('projects', id);
-          const stages = await DB.getByIndex('workflow_stages', 'projectId', id);
-          for (const st of stages) {
-            await DB.deleteRecord('workflow_stages', st.id);
+          try {
+            await DB.deleteProjectSafely(id);
+            await DB.logActivity('project', id, 'Projeto excluído', project.name);
+            UI.showToast('Projeto excluído.', 'success');
+            reload();
+          } catch (err) {
+            UI.showToast(err.message || 'Não foi possível excluir o projeto.', 'error');
           }
-          await DB.logActivity('project', id, 'Projeto excluído', project.name);
-          UI.showToast('Projeto excluído.', 'success');
-          reload();
         }
       });
     });

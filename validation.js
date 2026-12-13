@@ -1,6 +1,9 @@
 (function (root) {
   'use strict';
 
+  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.2';
+  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1'];
+
   const PROJECT_STATUSES = ['Planejamento', 'Em andamento', 'Em auditoria', 'Concluído', 'Pausado', 'Arquivado'];
   const PRIORITIES = ['Baixa', 'Média', 'Alta', 'Crítica'];
   const TASK_STATUSES = ['Pendente', 'Em andamento', 'Bloqueada', 'Concluída', 'Cancelada'];
@@ -64,6 +67,69 @@
     today.setHours(0, 0, 0, 0);
     const due = new Date(`${deadline}T00:00:00`);
     return !Number.isNaN(due.getTime()) && due < today;
+  }
+
+  function compareSemver(a, b) {
+    const pa = String(a).split('.').map(Number);
+    const pb = String(b).split('.').map(Number);
+    if (pa.length !== 3 || pb.length !== 3 || pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+      return null;
+    }
+    for (let i = 0; i < 3; i += 1) {
+      if (pa[i] > pb[i]) return 1;
+      if (pa[i] < pb[i]) return -1;
+    }
+    return 0;
+  }
+
+  function checkBackupCompatibility(payload) {
+    const version = payload?.schemaVersion || payload?.appVersion;
+    if (!version || typeof version !== 'string') {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: 'Versão do formato de backup ausente ou inválida.'
+      };
+    }
+
+    const cmp = compareSemver(version, CURRENT_BACKUP_VERSION);
+    if (cmp === null) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: `Formato de versão inválido no backup ("${version}").`
+      };
+    }
+
+    if (cmp > 0 || (typeof payload.dbVersion === 'number' && payload.dbVersion > 1)) {
+      return {
+        status: 'future_unsupported',
+        compatible: false,
+        message: `Backup de versão futura não suportada (${version}, banco v${payload.dbVersion}). Atualize o TRAMA OPERATIONS antes de restaurar.`
+      };
+    }
+
+    if (version === CURRENT_BACKUP_VERSION) {
+      return {
+        status: 'compatible',
+        compatible: true,
+        message: `Backup compatível (v${version}).`
+      };
+    }
+
+    if (COMPATIBLE_PREVIOUS_VERSIONS.includes(version)) {
+      return {
+        status: 'previous_compatible',
+        compatible: true,
+        message: `Backup de versão anterior compatível (v${version} → v${CURRENT_BACKUP_VERSION}).`
+      };
+    }
+
+    return {
+      status: 'invalid',
+      compatible: false,
+      message: `Versão de backup desconhecida ou sem migração implementada ("${version}").`
+    };
   }
 
   function validateProject(data) {
@@ -186,7 +252,7 @@
   function validateBackupPayload(payload) {
     const errors = [];
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return { valid: false, errors: ['Arquivo JSON inválido.'] };
+      return { valid: false, compatibility: 'invalid', compatibilityMessage: 'Arquivo JSON inválido.', errors: ['Arquivo JSON inválido.'] };
     }
     if (payload.app !== 'TRAMA_OPERATIONS') {
       errors.push('Arquivo não pertence ao sistema TRAMA OPERATIONS.');
@@ -194,14 +260,16 @@
     if (typeof payload.dbVersion !== 'number' || payload.dbVersion < 1) {
       errors.push('Versão de banco inválida no arquivo de backup.');
     }
-    if (!payload.schemaVersion || typeof payload.schemaVersion !== 'string') {
-      errors.push('Versão do formato de backup ausente ou inválida.');
+
+    const compat = checkBackupCompatibility(payload);
+    if (!compat.compatible) {
+      errors.push(compat.message);
     }
 
     const requiredStores = ['projects', 'clients', 'workflow_stages', 'tasks', 'pending_items', 'audits', 'deliveries'];
     if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {
       errors.push('Estrutura "data" ausente ou inválida no backup.');
-      return { valid: false, errors };
+      return { valid: false, compatibility: compat.status, compatibilityMessage: compat.message, errors };
     }
 
     for (const store of requiredStores) {
@@ -215,10 +283,9 @@
     }
 
     if (errors.length > 0) {
-      return { valid: false, errors };
+      return { valid: false, compatibility: compat.status === 'future_unsupported' ? 'future_unsupported' : 'invalid', compatibilityMessage: compat.message, errors };
     }
 
-    // Unicidade de IDs e validação estrutural por registro
     const validators = {
       clients: validateClient,
       projects: validateProject,
@@ -250,10 +317,9 @@
     }
 
     if (errors.length > 0) {
-      return { valid: false, errors };
+      return { valid: false, compatibility: 'invalid', compatibilityMessage: errors[0], errors };
     }
 
-    // Integridade referencial entre coleções
     const clientIds = idSets.clients;
     const projectIds = idSets.projects;
 
@@ -273,10 +339,17 @@
       }
     }
 
-    return { valid: errors.length === 0, errors };
+    return {
+      valid: errors.length === 0,
+      compatibility: errors.length === 0 ? compat.status : 'invalid',
+      compatibilityMessage: errors.length === 0 ? compat.message : errors[0],
+      errors
+    };
   }
 
   const api = {
+    CURRENT_BACKUP_VERSION,
+    COMPATIBLE_PREVIOUS_VERSIONS,
     PROJECT_STATUSES,
     PRIORITIES,
     TASK_STATUSES,
@@ -291,6 +364,8 @@
     isValidEmail,
     isValidDateString,
     isOverdue,
+    compareSemver,
+    checkBackupCompatibility,
     validateProject,
     validateClient,
     validateTask,
