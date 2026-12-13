@@ -19,7 +19,6 @@
     const completed = nonArchived.filter((p) => p.status === 'Concluído');
     const active = nonArchived.filter((p) => ['Planejamento', 'Em andamento', 'Em auditoria'].includes(p.status));
 
-    // Tempo médio de execução apenas quando houver projetos concluídos com datas válidas
     const durations = completed
       .map((p) => {
         if (!p.createdAt || !p.completedAt) return null;
@@ -35,15 +34,13 @@
     const completedTasks = (tasks || []).filter((t) => t.status === 'Concluída').length;
     const openPendings = (pendings || []).filter((p) => p.status !== 'Resolvida').length;
 
-    // Taxa de retrabalho calculada apenas se houver ao menos 1 auditoria registrada
     const totalAudits = (audits || []).length;
-    const reworkAudits = (audits || []).filter((a) => a.decision === 'Reprovado' || a.decision === 'Correção solicitada').length;
-    const reworkRate = totalAudits > 0
-      ? `${((reworkAudits / totalAudits) * 100).toFixed(1)}%`
+    const correctionAudits = (audits || []).filter((a) => a.decision === 'Reprovado' || a.decision === 'Correção solicitada').length;
+    const correctionAuditRate = totalAudits > 0
+      ? `${((correctionAudits / totalAudits) * 100).toFixed(1)}%`
       : 'Dados insuficientes';
 
     const deliveriesCount = (deliveries || []).filter((d) => d.status === 'Concluída').length;
-
     const hasAnyData = nonArchived.length > 0 || (tasks || []).length > 0 || totalAudits > 0;
 
     container.innerHTML = `
@@ -84,9 +81,9 @@
               <span class="kpi-meta">De ${(pendings || []).length} pendência(s) total(is)</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Taxa de Retrabalho</span>
-              <strong class="kpi-value" style="font-size: 1.35rem;">${reworkRate}</strong>
-              <span class="kpi-meta">${totalAudits > 0 ? `${reworkAudits} reprovações/correções em ${totalAudits} auditorias` : 'Nenhuma auditoria registrada'}</span>
+              <span class="kpi-label">Taxa de Auditorias com Correção</span>
+              <strong class="kpi-value" style="font-size: 1.35rem;">${correctionAuditRate}</strong>
+              <span class="kpi-meta">${totalAudits > 0 ? `${correctionAudits} reprovações ou correções em ${totalAudits} auditoria(s)` : 'Nenhuma auditoria registrada'}</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Quantidade de Entregas</span>

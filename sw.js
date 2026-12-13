@@ -1,4 +1,5 @@
-const CACHE_VERSION = 'trama-ops-v1.0.1';
+const CACHE_PREFIX = 'trama-ops-';
+const CACHE_VERSION = `${CACHE_PREFIX}v1.0.1`;
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -27,8 +28,20 @@ const APP_SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => {
-      return cache.addAll(APP_SHELL_ASSETS);
+    caches.open(CACHE_VERSION).then(async (cache) => {
+      const results = await Promise.allSettled(
+        APP_SHELL_ASSETS.map(async (asset) => {
+          try {
+            const response = await fetch(asset, { cache: 'reload' });
+            if (response && response.ok) {
+              await cache.put(asset, response);
+            }
+          } catch (err) {
+            console.warn(`[SW] Falha ao armazenar recurso no cache: ${asset}`, err);
+          }
+        })
+      );
+      return results;
     })
   );
 });
@@ -38,7 +51,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys
-          .filter((key) => key !== CACHE_VERSION)
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION)
           .map((oldKey) => caches.delete(oldKey))
       );
     }).then(() => self.clients.claim())
@@ -60,12 +73,10 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Apenas intercepta requisições da mesma origem para o App Shell
   if (url.origin !== self.location.origin) {
     return;
   }
 
-  // Navegação HTML: Network-first com fallback para cache offline
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -81,7 +92,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Arquivos estáticos locais: Cache-first com atualização em segundo plano (Stale-While-Revalidate)
   event.respondWith(
     caches.match(request).then((cachedResponse) => {
       const fetchPromise = fetch(request)

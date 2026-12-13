@@ -3,6 +3,7 @@
 
   const DB_NAME = 'trama_operations_db';
   const DB_VERSION = 1;
+  const APP_VERSION = '1.0.1';
   const STORES = [
     'projects',
     'clients',
@@ -108,6 +109,13 @@
       const tx = db.transaction(storeName, mode);
       const store = tx.objectStore(storeName);
       let reqResult;
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
 
       try {
         const req = callback(store, tx);
@@ -115,18 +123,29 @@
           req.onsuccess = () => {
             reqResult = req.result;
           };
-          req.onerror = () => {
-            reject(req.error || new Error(`Erro na operação em ${storeName}.`));
+          req.onerror = (event) => {
+            const err = req.error;
+            if (err && err.name === 'ConstraintError') {
+              event.preventDefault();
+              fail(new Error(`Já existe um registro com este ID em "${storeName}".`));
+            } else {
+              fail(err || new Error(`Erro na operação em ${storeName}.`));
+            }
           };
         }
       } catch (err) {
-        reject(err);
+        fail(err);
         return;
       }
 
-      tx.oncomplete = () => resolve(reqResult);
-      tx.onerror = () => reject(tx.error || new Error(`Falha na transação de ${storeName}.`));
-      tx.onabort = () => reject(tx.error || new Error(`Transação abortada em ${storeName}.`));
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(reqResult);
+        }
+      };
+      tx.onerror = () => fail(tx.error || new Error(`Falha na transação de ${storeName}.`));
+      tx.onabort = () => fail(tx.error || new Error(`Transação abortada em ${storeName}.`));
     });
   }
 
@@ -138,15 +157,90 @@
     return withStore(storeName, 'readonly', (store) => store.get(id));
   }
 
-  async function addUnique(storeName, record) {
-    const existing = await getById(storeName, record.id);
-    if (existing) {
-      throw new Error(`Já existe um registro com o ID "${record.id}".`);
+  async function assertProjectExists(projectId) {
+    if (!projectId || !String(projectId).trim()) {
+      throw new Error('Projeto associado é obrigatório.');
     }
-    return withStore(storeName, 'readwrite', (store) => store.add(record));
+    const project = await getById('projects', projectId);
+    if (!project) {
+      throw new Error(`Projeto associado ("${projectId}") não existe no sistema.`);
+    }
+    return project;
   }
 
-  function putRecord(storeName, record) {
+  async function assertClientExists(clientId) {
+    if (!clientId || !String(clientId).trim()) {
+      return null;
+    }
+    const client = await getById('clients', clientId);
+    if (!client) {
+      throw new Error(`Cliente associado ("${clientId}") não existe no sistema.`);
+    }
+    return client;
+  }
+
+  async function verifyRelationshipIntegrity(storeName, record) {
+    if (storeName === 'projects' && record.clientId) {
+      await assertClientExists(record.clientId);
+    }
+    if (['tasks', 'pending_items', 'audits', 'deliveries', 'workflow_stages'].includes(storeName)) {
+      await assertProjectExists(record.projectId);
+    }
+  }
+
+  async function addUnique(storeName, record) {
+    if (!record || !record.id || !String(record.id).trim()) {
+      throw new Error('Registro inválido: ID único é obrigatório.');
+    }
+    await verifyRelationshipIntegrity(storeName, record);
+
+    const db = await openDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      const req = store.add(record);
+      req.onerror = (event) => {
+        const err = req.error;
+        if (err && err.name === 'ConstraintError') {
+          event.preventDefault();
+          try { tx.abort(); } catch (_) { /* ignore */ }
+          fail(new Error(`Já existe um registro com o ID "${record.id}".`));
+        } else {
+          fail(err || new Error(`Erro ao gravar registro em "${storeName}".`));
+        }
+      };
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(record.id);
+        }
+      };
+      tx.onerror = () => {
+        if (tx.error && tx.error.name === 'ConstraintError') {
+          fail(new Error(`Já existe um registro com o ID "${record.id}".`));
+        } else {
+          fail(tx.error || new Error(`Falha na transação de "${storeName}".`));
+        }
+      };
+      tx.onabort = () => {
+        if (!settled) {
+          fail(tx.error || new Error(`Gravação cancelada em "${storeName}".`));
+        }
+      };
+    });
+  }
+
+  async function putRecord(storeName, record) {
+    await verifyRelationshipIntegrity(storeName, record);
     return withStore(storeName, 'readwrite', (store) => store.put(record));
   }
 
@@ -180,15 +274,21 @@
 
   async function exportAllData() {
     const data = {};
+    const counts = {};
     for (const storeName of STORES) {
       if (storeName === 'meta') continue;
-      data[storeName] = (await getAll(storeName)) || [];
+      const items = (await getAll(storeName)) || [];
+      data[storeName] = items;
+      counts[storeName] = items.length;
     }
     return {
       app: 'TRAMA_OPERATIONS',
-      schemaVersion: '1.0.0',
+      appVersion: APP_VERSION,
+      schemaVersion: APP_VERSION,
+      dbName: DB_NAME,
       dbVersion: DB_VERSION,
       exportedAt: new Date().toISOString(),
+      counts,
       data
     };
   }
@@ -199,19 +299,37 @@
 
     return new Promise((resolve, reject) => {
       const tx = db.transaction(targetStores, 'readwrite');
+      let settled = false;
 
-      for (const storeName of targetStores) {
-        const store = tx.objectStore(storeName);
-        store.clear();
-        const items = Array.isArray(payloadData[storeName]) ? payloadData[storeName] : [];
-        for (const item of items) {
-          store.put(item);
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      try {
+        for (const storeName of targetStores) {
+          const store = tx.objectStore(storeName);
+          store.clear();
+          const items = Array.isArray(payloadData[storeName]) ? payloadData[storeName] : [];
+          for (const item of items) {
+            store.add(item);
+          }
         }
+      } catch (err) {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(err);
+        return;
       }
 
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error || new Error('Erro ao restaurar backup no IndexedDB.'));
-      tx.onabort = () => reject(tx.error || new Error('Restauração de backup abortada.'));
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(true);
+        }
+      };
+      tx.onerror = () => fail(tx.error || new Error('Erro ao restaurar backup no IndexedDB. Transação revertida.'));
+      tx.onabort = () => fail(tx.error || new Error('Restauração de backup abortada. Nenhum dado foi alterado.'));
     });
   }
 
@@ -231,11 +349,15 @@
   root.TramaDB = {
     DB_NAME,
     DB_VERSION,
+    APP_VERSION,
     STORES,
     openDatabase,
     getAll,
     getById,
     getByIndex,
+    assertProjectExists,
+    assertClientExists,
+    verifyRelationshipIntegrity,
     addUnique,
     putRecord,
     deleteRecord,

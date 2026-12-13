@@ -15,6 +15,7 @@
   const PENDING_STATUSES = ['Aberta', 'Em tratamento', 'Resolvida'];
   const AUDIT_DECISIONS = ['Aprovado', 'Reprovado', 'Correção solicitada'];
   const DELIVERY_STATUSES = ['Em preparação', 'Concluída'];
+  const STAGE_STATUSES = ['nao_iniciada', 'em_andamento', 'bloqueada', 'concluida'];
 
   const WORKFLOW_STAGES = [
     { order: 1, key: 'entrada', name: 'Entrada', rule: 'Registrar início e responsável antes de concluir.' },
@@ -67,6 +68,7 @@
 
   function validateProject(data) {
     const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de projeto inválido.'] };
     if (!data.id || !String(data.id).trim()) errors.push('ID do projeto é obrigatório.');
     if (!data.name || String(data.name).trim().length < 2) errors.push('Nome do projeto deve ter ao menos 2 caracteres.');
     if (!data.service || !String(data.service).trim()) errors.push('Serviço é obrigatório.');
@@ -78,6 +80,7 @@
 
   function validateClient(data) {
     const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de cliente inválido.'] };
     if (!data.id || !String(data.id).trim()) errors.push('ID do cliente é obrigatório.');
     if (!data.name || String(data.name).trim().length < 2) errors.push('Nome ou razão social é obrigatório.');
     if (data.email && !isValidEmail(data.email)) errors.push('E-mail informado é inválido.');
@@ -86,8 +89,9 @@
 
   function validateTask(data) {
     const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de tarefa inválido.'] };
     if (!data.id || !String(data.id).trim()) errors.push('ID da tarefa é obrigatório.');
-    if (!data.projectId) errors.push('Projeto associado é obrigatório.');
+    if (!data.projectId || !String(data.projectId).trim()) errors.push('Projeto associado é obrigatório.');
     if (!data.title || String(data.title).trim().length < 2) errors.push('Título da tarefa é obrigatório.');
     if (!PRIORITIES.includes(data.priority)) errors.push('Prioridade inválida.');
     if (!TASK_STATUSES.includes(data.status)) errors.push('Status inválido.');
@@ -96,8 +100,9 @@
 
   function validatePending(data) {
     const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de pendência inválido.'] };
     if (!data.id || !String(data.id).trim()) errors.push('ID da pendência é obrigatório.');
-    if (!data.projectId) errors.push('Projeto relacionado é obrigatório.');
+    if (!data.projectId || !String(data.projectId).trim()) errors.push('Projeto relacionado é obrigatório.');
     if (!data.description || String(data.description).trim().length < 3) errors.push('Descrição da pendência é obrigatória.');
     if (!PENDING_CATEGORIES.includes(data.category)) errors.push('Categoria inválida.');
     if (!PRIORITIES.includes(data.priority)) errors.push('Prioridade inválida.');
@@ -107,8 +112,9 @@
 
   function validateAudit(data) {
     const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de auditoria inválido.'] };
     if (!data.id || !String(data.id).trim()) errors.push('ID da auditoria é obrigatório.');
-    if (!data.projectId) errors.push('Projeto é obrigatório.');
+    if (!data.projectId || !String(data.projectId).trim()) errors.push('Projeto é obrigatório.');
     if (!data.itemChecked || String(data.itemChecked).trim().length < 2) errors.push('Item verificado é obrigatório.');
     if (!AUDIT_DECISIONS.includes(data.decision)) errors.push('Decisão da auditoria é inválida.');
     return { valid: errors.length === 0, errors };
@@ -116,11 +122,23 @@
 
   function validateDelivery(data) {
     const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de entrega inválido.'] };
     if (!data.id || !String(data.id).trim()) errors.push('ID da entrega é obrigatório.');
-    if (!data.projectId) errors.push('Projeto é obrigatório.');
+    if (!data.projectId || !String(data.projectId).trim()) errors.push('Projeto é obrigatório.');
     if (!data.contentSummary || String(data.contentSummary).trim().length < 3) errors.push('Descrição do conteúdo entregue é obrigatória.');
     if (!data.deliveryDate || !isValidDateString(data.deliveryDate)) errors.push('Data da entrega válida é obrigatória.');
     if (!DELIVERY_STATUSES.includes(data.status)) errors.push('Status da entrega inválido.');
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateWorkflowStage(data) {
+    const errors = [];
+    if (!data || typeof data !== 'object') return { valid: false, errors: ['Registro de etapa inválido.'] };
+    if (!data.id || !String(data.id).trim()) errors.push('ID da etapa é obrigatório.');
+    if (!data.projectId || !String(data.projectId).trim()) errors.push('Projeto da etapa é obrigatório.');
+    if (typeof data.order !== 'number' || data.order < 1 || data.order > 8) errors.push('Ordem da etapa inválida.');
+    if (!data.name || !String(data.name).trim()) errors.push('Nome da etapa é obrigatório.');
+    if (!STAGE_STATUSES.includes(data.status)) errors.push('Status da etapa inválido.');
     return { valid: errors.length === 0, errors };
   }
 
@@ -167,7 +185,7 @@
 
   function validateBackupPayload(payload) {
     const errors = [];
-    if (!payload || typeof payload !== 'object') {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return { valid: false, errors: ['Arquivo JSON inválido.'] };
     }
     if (payload.app !== 'TRAMA_OPERATIONS') {
@@ -176,16 +194,85 @@
     if (typeof payload.dbVersion !== 'number' || payload.dbVersion < 1) {
       errors.push('Versão de banco inválida no arquivo de backup.');
     }
+    if (!payload.schemaVersion || typeof payload.schemaVersion !== 'string') {
+      errors.push('Versão do formato de backup ausente ou inválida.');
+    }
+
     const requiredStores = ['projects', 'clients', 'workflow_stages', 'tasks', 'pending_items', 'audits', 'deliveries'];
-    if (!payload.data || typeof payload.data !== 'object') {
-      errors.push('Estrutura "data" ausente no backup.');
-    } else {
-      for (const store of requiredStores) {
-        if (!Array.isArray(payload.data[store])) {
-          errors.push(`Coleção "${store}" ausente ou inválida no backup.`);
+    if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {
+      errors.push('Estrutura "data" ausente ou inválida no backup.');
+      return { valid: false, errors };
+    }
+
+    for (const store of requiredStores) {
+      if (!Array.isArray(payload.data[store])) {
+        errors.push(`Coleção "${store}" ausente ou inválida no backup.`);
+      }
+    }
+
+    if (payload.data.activity_logs !== undefined && !Array.isArray(payload.data.activity_logs)) {
+      errors.push('Coleção "activity_logs" deve ser uma lista.');
+    }
+
+    if (errors.length > 0) {
+      return { valid: false, errors };
+    }
+
+    // Unicidade de IDs e validação estrutural por registro
+    const validators = {
+      clients: validateClient,
+      projects: validateProject,
+      workflow_stages: validateWorkflowStage,
+      tasks: validateTask,
+      pending_items: validatePending,
+      audits: validateAudit,
+      deliveries: validateDelivery
+    };
+
+    const idSets = {};
+    for (const store of requiredStores) {
+      const seen = new Set();
+      idSets[store] = seen;
+      const items = payload.data[store];
+      for (let i = 0; i < items.length; i += 1) {
+        const rec = items[i];
+        const check = validators[store](rec);
+        if (!check.valid) {
+          errors.push(`Registro inválido em "${store}" (posição ${i + 1}): ${check.errors.join(' ')}`);
+          break;
+        }
+        if (seen.has(rec.id)) {
+          errors.push(`ID duplicado "${rec.id}" encontrado na coleção "${store}".`);
+          break;
+        }
+        seen.add(rec.id);
+      }
+    }
+
+    if (errors.length > 0) {
+      return { valid: false, errors };
+    }
+
+    // Integridade referencial entre coleções
+    const clientIds = idSets.clients;
+    const projectIds = idSets.projects;
+
+    for (const proj of payload.data.projects) {
+      if (proj.clientId && !clientIds.has(proj.clientId)) {
+        errors.push(`Projeto "${proj.id}" referencia cliente inexistente ("${proj.clientId}").`);
+      }
+    }
+
+    const projectLinkedStores = ['workflow_stages', 'tasks', 'pending_items', 'audits', 'deliveries'];
+    for (const store of projectLinkedStores) {
+      for (const item of payload.data[store]) {
+        if (!projectIds.has(item.projectId)) {
+          errors.push(`Registro "${item.id}" em "${store}" referencia projeto inexistente ("${item.projectId}").`);
+          break;
         }
       }
     }
+
     return { valid: errors.length === 0, errors };
   }
 
@@ -197,6 +284,7 @@
     PENDING_STATUSES,
     AUDIT_DECISIONS,
     DELIVERY_STATUSES,
+    STAGE_STATUSES,
     WORKFLOW_STAGES,
     escapeHTML,
     generateId,
@@ -209,6 +297,7 @@
     validatePending,
     validateAudit,
     validateDelivery,
+    validateWorkflowStage,
     validateStageCompletion,
     validateBackupPayload
   };

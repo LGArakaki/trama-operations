@@ -5,18 +5,28 @@
   const UI = root.TramaUI;
   const V = root.TramaValidation;
 
+  let lastSafetySnapshot = null;
+
+  function triggerJsonDownload(payload, filename) {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    // Aguarda tempo suficiente para o navegador iniciar o download antes de revogar a URL
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1500);
+  }
+
   async function render(container, topbarActions) {
     topbarActions.innerHTML = '';
 
     const snapshot = await DB.exportAllData();
-    const counts = {
-      projects: snapshot.data.projects.length,
-      clients: snapshot.data.clients.length,
-      tasks: snapshot.data.tasks.length,
-      pending_items: snapshot.data.pending_items.length,
-      audits: snapshot.data.audits.length,
-      deliveries: snapshot.data.deliveries.length
-    };
+    const counts = snapshot.counts;
 
     const swSupported = 'serviceWorker' in navigator;
     let swState = 'Não suportado';
@@ -46,6 +56,12 @@
             <strong>${counts.tasks}</strong> tarefas, <strong>${counts.pending_items}</strong> pendências,
             <strong>${counts.audits}</strong> auditorias, <strong>${counts.deliveries}</strong> entregas.
           </div>
+          ${lastSafetySnapshot ? `
+            <div class="notice-box notice-warning" style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+              <span>Cópia de segurança pré-restauração disponível (${UI.formatDateTime(lastSafetySnapshot.exportedAt)}).</span>
+              <button type="button" class="btn btn-secondary-light btn-sm" id="backup-download-safety-btn">Baixar cópia anterior</button>
+            </div>
+          ` : ''}
         </section>
 
         <section class="card">
@@ -53,6 +69,10 @@
             <h2 class="card-title">Estado do Sistema e PWA</h2>
           </div>
           <div class="detail-list">
+            <div>
+              <div class="detail-item-label">Versão da Aplicação</div>
+              <div class="detail-item-value"><strong>v${DB.APP_VERSION}</strong></div>
+            </div>
             <div>
               <div class="detail-item-label">Armazenamento Principal</div>
               <div class="detail-item-value">IndexedDB (<code>${DB.DB_NAME}</code> v${DB.DB_VERSION})</div>
@@ -64,10 +84,6 @@
             <div>
               <div class="detail-item-label">Conexão Atual</div>
               <div class="detail-item-value">${navigator.onLine ? 'Online' : 'Offline (Modo local)'}</div>
-            </div>
-            <div>
-              <div class="detail-item-label">Arquitetura</div>
-              <div class="detail-item-value">Operador único local (Pronto para futura camada em nuvem)</div>
             </div>
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 10px;">
@@ -81,20 +97,20 @@
     document.getElementById('backup-export-btn').addEventListener('click', async () => {
       try {
         const payload = await DB.exportAllData();
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `trama-operations-backup-${new Date().toISOString().slice(0, 10)}.json`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        await DB.logActivity('system', 'backup', 'Backup exportado', a.download);
+        const filename = `trama-operations-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        triggerJsonDownload(payload, filename);
+        await DB.logActivity('system', 'backup', 'Backup exportado', filename);
         UI.showToast('Backup JSON exportado com sucesso.', 'success');
       } catch (err) {
         UI.showToast(err.message || 'Falha ao exportar backup.', 'error');
       }
+    });
+
+    document.getElementById('backup-download-safety-btn')?.addEventListener('click', () => {
+      if (!lastSafetySnapshot) return;
+      const filename = `trama-operations-seguranca-${new Date().toISOString().slice(0, 10)}.json`;
+      triggerJsonDownload(lastSafetySnapshot, filename);
+      UI.showToast('Cópia de segurança baixada.', 'success');
     });
 
     document.getElementById('backup-import-input').addEventListener('change', async (e) => {
@@ -102,28 +118,58 @@
       e.target.value = '';
       if (!file) return;
 
+      let parsed;
       try {
         const text = await file.text();
-        const parsed = JSON.parse(text);
-        const check = V.validateBackupPayload(parsed);
-        if (!check.valid) {
-          UI.showToast(`Backup inválido: ${check.errors.join(' ')}`, 'error');
-          return;
-        }
+        parsed = JSON.parse(text);
+      } catch (err) {
+        UI.showToast(`Arquivo JSON malformado: ${err.message}`, 'error');
+        return;
+      }
 
-        const ok = await UI.confirmAction(
-          'Confirmar restauração de backup',
-          `O arquivo contém ${parsed.data.projects.length} projeto(s) e ${parsed.data.clients.length} cliente(s). Os dados locais atuais serão substituídos. Deseja continuar?`,
-          'Substituir e Restaurar'
-        );
-        if (!ok) return;
+      const check = V.validateBackupPayload(parsed);
+      if (!check.valid) {
+        UI.showToast(`Restauração bloqueada: ${check.errors.join(' ')}`, 'error');
+        return;
+      }
 
+      const d = parsed.data;
+      const summary = [
+        `${d.projects.length} projeto(s)`,
+        `${d.clients.length} cliente(s)`,
+        `${d.workflow_stages.length} etapa(s)`,
+        `${d.tasks.length} tarefa(s)`,
+        `${d.pending_items.length} pendência(s)`,
+        `${d.audits.length} auditoria(s)`,
+        `${d.deliveries.length} entrega(s)`
+      ].join(', ');
+
+      const ok = await UI.confirmAction(
+        'Confirmar restauração de backup',
+        `Resumo do arquivo validado: ${summary}. ATENÇÃO: Todos os dados atuais serão substituídos por este backup (uma cópia de segurança do estado atual será mantida para recuperação). Deseja continuar?`,
+        'Substituir e Restaurar'
+      );
+      if (!ok) return;
+
+      // Cria cópia de segurança antes de iniciar a substituição
+      let safetyCopy = null;
+      try {
+        safetyCopy = await DB.exportAllData();
+        lastSafetySnapshot = safetyCopy;
+      } catch (err) {
+        UI.showToast(`Não foi possível criar cópia de segurança prévia: ${err.message}`, 'error');
+        return;
+      }
+
+      try {
         await DB.replaceAllData(parsed.data);
-        await DB.logActivity('system', 'restore', 'Backup restaurado', file.name);
-        UI.showToast('Backup restaurado com sucesso.', 'success');
+        await DB.logActivity('system', 'restore', 'Backup restaurado', `${file.name} (${d.projects.length} projetos)`);
+        UI.showToast('Backup restaurado com sucesso em transação única.', 'success');
         render(container, topbarActions);
       } catch (err) {
-        UI.showToast(`Erro ao ler arquivo de backup: ${err.message}`, 'error');
+        // Em caso de erro, a transação IndexedDB já fez rollback; mantém cópia de segurança acessível
+        UI.showToast(`Falha na restauração (dados preservados via rollback): ${err.message}`, 'error');
+        render(container, topbarActions);
       }
     });
 

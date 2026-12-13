@@ -9,6 +9,21 @@
 
   function openStageModal(stage, allStages, onSaved) {
     const ruleDef = V.WORKFLOW_STAGES.find((s) => s.order === stage.order);
+    const historyHtml = (stage.history || []).length > 0
+      ? `
+        <div style="margin-top: 14px; border-top: 1px solid var(--color-border-light); padding-top: 12px;">
+          <div class="detail-item-label" style="margin-bottom: 6px;">Histórico da Etapa</div>
+          <div class="activity-list">
+            ${stage.history.map((h) => `
+              <div class="activity-item">
+                <span>${V.escapeHTML(h.action || `Status: ${h.status}`)} (${V.escapeHTML(h.responsible || 'Não informado')})</span>
+                <span class="activity-time">${UI.formatDateTime(h.at)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : '';
 
     UI.openModal(`Etapa ${stage.order} — ${stage.name}`, `
       <div class="notice-box" style="margin-bottom: 14px;">
@@ -49,9 +64,10 @@
         <div id="stage-form-errors" class="form-error" style="margin-top: 10px;"></div>
         <div class="modal-footer" style="padding: 16px 0 0 0; margin-top: 16px;">
           <button type="button" class="btn btn-secondary-light" id="stg-cancel-btn">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Salvar etapa</button>
+          <button type="submit" class="btn btn-primary" id="stg-save-btn">Salvar etapa</button>
         </div>
       </form>
+      ${historyHtml}
     `);
 
     document.getElementById('stg-cancel-btn').addEventListener('click', UI.closeModal);
@@ -59,6 +75,9 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const nextStatus = String(fd.get('status'));
+      const wasCompleted = stage.status === 'concluida';
+      const isReopening = wasCompleted && nextStatus !== 'concluida';
+
       const updated = {
         ...stage,
         status: nextStatus,
@@ -81,6 +100,24 @@
         return;
       }
 
+      if (isReopening) {
+        const confirmed = await UI.confirmAction(
+          'Reabrir etapa já concluída',
+          `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la pode tornar etapas posteriores inconsistentes e exigirá nova validação para concluir novamente. O histórico anterior será preservado. Deseja continuar?`,
+          'Reabrir etapa'
+        );
+        if (!confirmed) return;
+
+        // Exige nova validação ao limpar a data de conclusão
+        updated.completedAt = '';
+        updated.history.unshift({
+          at: new Date().toISOString(),
+          action: `Etapa reaberta (de concluida para ${nextStatus})`,
+          status: updated.status,
+          responsible: updated.responsible || 'Não informado'
+        });
+      }
+
       if (nextStatus === 'concluida') {
         const [audits, pendings, deliveries] = await Promise.all([
           DB.getByIndex('audits', 'projectId', stage.projectId),
@@ -95,19 +132,35 @@
         if (!updated.completedAt) {
           updated.completedAt = new Date().toISOString().slice(0, 10);
         }
+        updated.history.unshift({
+          at: new Date().toISOString(),
+          action: 'Etapa concluída',
+          status: updated.status,
+          responsible: updated.responsible || 'Não informado'
+        });
+      } else if (!isReopening) {
+        updated.history.unshift({
+          at: new Date().toISOString(),
+          action: `Status atualizado para ${updated.status}`,
+          status: updated.status,
+          responsible: updated.responsible || 'Não informado'
+        });
       }
 
-      updated.history.unshift({
-        at: new Date().toISOString(),
-        status: updated.status,
-        responsible: updated.responsible || 'Não informado'
-      });
-
-      await DB.putRecord('workflow_stages', updated);
-      await DB.logActivity('workflow', stage.projectId, `Etapa ${stage.order} (${stage.name})`, `Status: ${updated.status}`);
-      UI.showToast(`Etapa ${stage.order} atualizada.`, 'success');
-      UI.closeModal();
-      if (onSaved) onSaved();
+      try {
+        await DB.putRecord('workflow_stages', updated);
+        await DB.logActivity(
+          'workflow',
+          stage.projectId,
+          isReopening ? `Etapa ${stage.order} reaberta (${stage.name})` : `Etapa ${stage.order} (${stage.name})`,
+          `Status: ${updated.status}`
+        );
+        UI.showToast(isReopening ? `Etapa ${stage.order} reaberta e registrada no histórico.` : `Etapa ${stage.order} atualizada.`, 'success');
+        UI.closeModal();
+        if (onSaved) onSaved();
+      } catch (err) {
+        errBox.textContent = err.message || 'Erro ao atualizar etapa.';
+      }
     });
   }
 
