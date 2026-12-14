@@ -709,6 +709,11 @@ p {
   box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.18);
 }
 
+.stage-card.stage-revalidacao_pendente {
+  border-color: var(--color-warning-border);
+  background-color: #FFFBEB;
+}
+
 .stage-card.stage-bloqueada {
   border-color: var(--color-error);
   background-color: #FEF2F2;

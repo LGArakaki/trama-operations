@@ -97,6 +97,7 @@
       'Pausado': 'badge-warning',
       'Aberta': 'badge-warning',
       'Correção solicitada': 'badge-warning',
+      'revalidacao_pendente': 'badge-warning',
       'Bloqueada': 'badge-danger',
       'bloqueada': 'badge-danger',
       'Reprovado': 'badge-danger',
@@ -107,6 +108,7 @@
     const labelMap = {
       'nao_iniciada': 'Não iniciada',
       'em_andamento': 'Em andamento',
+      'revalidacao_pendente': 'Revalidação pendente',
       'concluida': 'Concluída',
       'bloqueada': 'Bloqueada'
     };

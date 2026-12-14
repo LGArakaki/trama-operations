@@ -2,7 +2,8 @@ importScripts('./version.js');
 
 const CACHE_PREFIX = 'trama-ops-';
 const CACHE_VERSION = `${CACHE_PREFIX}v${self.TRAMA_VERSION}`;
-const APP_SHELL_ASSETS = [
+
+const ESSENTIAL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
@@ -24,29 +25,48 @@ const APP_SHELL_ASSETS = [
   './backup.js',
   './app.js',
   './icon.svg',
-  './icon-192.png',
+  './icon-192.png'
+];
+
+const OPTIONAL_ASSETS = [
   './icon-512.png',
   './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_VERSION).then(async (cache) => {
-      const results = await Promise.allSettled(
-        APP_SHELL_ASSETS.map(async (asset) => {
-          try {
-            const response = await fetch(asset, { cache: 'reload' });
-            if (response && response.ok) {
-              await cache.put(asset, response);
-            }
-          } catch (err) {
-            console.warn(`[SW] Falha ao armazenar recurso no cache: ${asset}`, err);
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_VERSION);
+
+    // Recursos essenciais: qualquer falha aborta a instalação sem remover o cache anterior
+    try {
+      await Promise.all(
+        ESSENTIAL_ASSETS.map(async (asset) => {
+          const response = await fetch(asset, { cache: 'reload' });
+          if (!response || !response.ok) {
+            throw new Error(`Recurso essencial indisponível (${response ? response.status : 'sem resposta'}): ${asset}`);
           }
+          await cache.put(asset, response);
         })
       );
-      return results;
-    })
-  );
+    } catch (err) {
+      await caches.delete(CACHE_VERSION);
+      throw err;
+    }
+
+    // Recursos opcionais: falha não impede a instalação
+    await Promise.allSettled(
+      OPTIONAL_ASSETS.map(async (asset) => {
+        try {
+          const response = await fetch(asset, { cache: 'reload' });
+          if (response && response.ok) {
+            await cache.put(asset, response);
+          }
+        } catch (err) {
+          console.warn(`[SW] Recurso opcional não armazenado: ${asset}`, err);
+        }
+      })
+    );
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -75,7 +95,6 @@ self.addEventListener('fetch', (event) => {
   }
 
   const url = new URL(request.url);
-
   if (url.origin !== self.location.origin) {
     return;
   }
@@ -90,7 +109,14 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(async () => {
+          const fallback = await caches.match('./index.html');
+          return fallback || new Response('Aplicação offline indisponível no cache.', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+          });
+        })
     );
     return;
   }

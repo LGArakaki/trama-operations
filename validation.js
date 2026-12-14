@@ -1,8 +1,8 @@
 (function (root) {
   'use strict';
 
-  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.2';
-  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1'];
+  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.3';
+  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2'];
 
   const PROJECT_STATUSES = ['Planejamento', 'Em andamento', 'Em auditoria', 'Concluído', 'Pausado', 'Arquivado'];
   const PRIORITIES = ['Baixa', 'Média', 'Alta', 'Crítica'];
@@ -18,7 +18,7 @@
   const PENDING_STATUSES = ['Aberta', 'Em tratamento', 'Resolvida'];
   const AUDIT_DECISIONS = ['Aprovado', 'Reprovado', 'Correção solicitada'];
   const DELIVERY_STATUSES = ['Em preparação', 'Concluída'];
-  const STAGE_STATUSES = ['nao_iniciada', 'em_andamento', 'bloqueada', 'concluida'];
+  const STAGE_STATUSES = ['nao_iniciada', 'em_andamento', 'bloqueada', 'revalidacao_pendente', 'concluida'];
 
   const WORKFLOW_STAGES = [
     { order: 1, key: 'entrada', name: 'Entrada', rule: 'Registrar início e responsável antes de concluir.' },
@@ -223,9 +223,13 @@
       errors.push('É obrigatório informar o responsável pela etapa.');
     }
     if (stage.order > 1) {
-      const prev = allStages.find((s) => s.order === stage.order - 1);
+      const prev = (allStages || []).find((s) => s.order === stage.order - 1);
       if (!prev || prev.status !== 'concluida') {
-        errors.push(`A etapa anterior (${stage.order - 1}) precisa estar concluída.`);
+        if (prev && prev.status === 'revalidacao_pendente') {
+          errors.push(`A etapa anterior (${stage.order - 1}) está pendente de revalidação.`);
+        } else {
+          errors.push(`A etapa anterior (${stage.order - 1}) precisa estar concluída.`);
+        }
       }
     }
     if (stage.order === 7) {
@@ -246,6 +250,43 @@
         errors.push('Etapa 8 (Conclusão) exige ao menos 1 entrega registrada como Concluída.');
       }
     }
+    return { valid: errors.length === 0, errors };
+  }
+
+  function validateProjectCompletion(project, allStages, projectPendings, projectAudits, projectDeliveries) {
+    const errors = [];
+    if (!allStages || allStages.length < 8) {
+      errors.push('O projeto não possui as 8 etapas oficiais do fluxo operacional iniciadas e concluídas.');
+      return { valid: false, errors };
+    }
+
+    const pendingReval = allStages.filter((s) => s.status === 'revalidacao_pendente');
+    if (pendingReval.length > 0) {
+      errors.push(`Existem etapas pendentes de revalidação (${pendingReval.map((s) => `${s.order}. ${s.name}`).join(', ')}).`);
+    }
+
+    const notCompleted = allStages.filter((s) => s.status !== 'concluida' && s.status !== 'revalidacao_pendente');
+    if (notCompleted.length > 0) {
+      errors.push(`Todas as 8 etapas precisam estar concluídas antes de concluir o projeto (pendentes: ${notCompleted.map((s) => s.order).join(', ')}).`);
+    }
+
+    const stage8 = allStages.find((s) => s.order === 8);
+    if (!stage8 || stage8.status !== 'concluida') {
+      errors.push('A Etapa 8 (Conclusão) precisa estar concluída.');
+    } else {
+      const stage8Check = validateStageCompletion(stage8, allStages, projectAudits, projectPendings, projectDeliveries);
+      if (!stage8Check.valid) {
+        errors.push(...stage8Check.errors);
+      }
+    }
+
+    const criticalOpen = (projectPendings || []).filter(
+      (p) => p.status !== 'Resolvida' && p.priority === 'Crítica'
+    );
+    if (criticalOpen.length > 0) {
+      errors.push(`Existem ${criticalOpen.length} pendência(s) crítica(s) em aberto.`);
+    }
+
     return { valid: errors.length === 0, errors };
   }
 
@@ -374,6 +415,7 @@
     validateDelivery,
     validateWorkflowStage,
     validateStageCompletion,
+    validateProjectCompletion,
     validateBackupPayload
   };
 

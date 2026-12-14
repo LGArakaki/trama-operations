@@ -25,10 +25,21 @@
       `
       : '';
 
+    const revalBanner = stage.status === 'revalidacao_pendente' && stage.revalidationRequired
+      ? `
+        <div class="notice-box notice-warning" style="margin-bottom: 14px;">
+          <strong>Revalidação pendente:</strong> A Etapa ${stage.revalidationRequired.reopenedStageOrder} (${V.escapeHTML(stage.revalidationRequired.reopenedStageName)}) foi reaberta em ${UI.formatDateTime(stage.revalidationRequired.since)}.
+          ${stage.revalidationRequired.justification ? `Justificativa: ${V.escapeHTML(stage.revalidationRequired.justification)}.` : ''}
+          Revise os dados desta etapa e salve como <strong>Concluída</strong> após confirmar as dependências anteriores.
+        </div>
+      `
+      : '';
+
     UI.openModal(`Etapa ${stage.order} — ${stage.name}`, `
       <div class="notice-box" style="margin-bottom: 14px;">
         <strong>Critério obrigatório:</strong> ${V.escapeHTML(ruleDef ? ruleDef.rule : '')}
       </div>
+      ${revalBanner}
       <form id="stage-form">
         <div class="form-grid">
           <div class="form-group">
@@ -37,6 +48,7 @@
               <option value="nao_iniciada" ${stage.status === 'nao_iniciada' ? 'selected' : ''}>Não iniciada</option>
               <option value="em_andamento" ${stage.status === 'em_andamento' ? 'selected' : ''}>Em andamento</option>
               <option value="bloqueada" ${stage.status === 'bloqueada' ? 'selected' : ''}>Bloqueada</option>
+              ${stage.status === 'revalidacao_pendente' ? '<option value="revalidacao_pendente" selected>Revalidação pendente</option>' : ''}
               <option value="concluida" ${stage.status === 'concluida' ? 'selected' : ''}>Concluída</option>
             </select>
           </div>
@@ -45,12 +57,16 @@
             <input class="form-input" id="stg-resp" name="responsible" value="${V.escapeHTML(stage.responsible || '')}" placeholder="Nome do operador responsável">
           </div>
           <div class="form-group">
-            <label class="form-label" for="stg-start">Data/Hora de Início</label>
+            <label class="form-label" for="stg-start">Data de Início</label>
             <input class="form-input" type="date" id="stg-start" name="startedAt" value="${V.escapeHTML(stage.startedAt ? stage.startedAt.slice(0, 10) : '')}">
           </div>
           <div class="form-group">
-            <label class="form-label" for="stg-end">Data/Hora de Conclusão</label>
+            <label class="form-label" for="stg-end">Data de Conclusão</label>
             <input class="form-input" type="date" id="stg-end" name="completedAt" value="${V.escapeHTML(stage.completedAt ? stage.completedAt.slice(0, 10) : '')}">
+          </div>
+          <div class="form-group form-group-full">
+            <label class="form-label" for="stg-justification">Justificativa (para reabertura ou revalidação)</label>
+            <input class="form-input" id="stg-justification" name="justification" placeholder="Descreva o motivo da reabertura ou revisão">
           </div>
           <div class="form-group form-group-full">
             <label class="form-label" for="stg-block">Motivo do Bloqueio (se bloqueada)</label>
@@ -75,8 +91,11 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const nextStatus = String(fd.get('status'));
+      const justification = String(fd.get('justification') || '').trim();
       const wasCompleted = stage.status === 'concluida';
+      const wasPendingReval = stage.status === 'revalidacao_pendente';
       const isReopening = wasCompleted && nextStatus !== 'concluida';
+      const nowIso = new Date().toISOString();
 
       const updated = {
         ...stage,
@@ -92,7 +111,7 @@
       const errBox = document.getElementById('stage-form-errors');
 
       if (nextStatus === 'em_andamento' && !updated.startedAt) {
-        updated.startedAt = new Date().toISOString().slice(0, 10);
+        updated.startedAt = nowIso.slice(0, 10);
       }
 
       if (nextStatus === 'bloqueada' && !updated.blockReason) {
@@ -100,22 +119,52 @@
         return;
       }
 
+      const affectedSubsequent = [];
       if (isReopening) {
-        const confirmed = await UI.confirmAction(
-          'Reabrir etapa já concluída',
-          `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la pode tornar etapas posteriores inconsistentes e exigirá nova validação para concluir novamente. O histórico anterior será preservado. Deseja continuar?`,
-          'Reabrir etapa'
-        );
+        const subsequentCompleted = allStages.filter((s) => s.order > stage.order && s.status === 'concluida');
+        const subsequentNames = subsequentCompleted.map((s) => `${s.order}. ${s.name}`).join(', ');
+        const msg = subsequentCompleted.length > 0
+          ? `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la marcará as etapas posteriores (${subsequentNames}) como "Revalidação pendente" até serem revisadas na ordem do fluxo. Todo o histórico anterior será preservado. Continuar?`
+          : `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la exigirá nova validação para concluir novamente. O histórico anterior será preservado. Continuar?`;
+
+        const confirmed = await UI.confirmAction('Reabrir etapa já concluída', msg, 'Reabrir etapa');
         if (!confirmed) return;
 
-        // Exige nova validação ao limpar a data de conclusão
+        // Preserva histórico e registra a conclusão anterior antes de limpar completedAt ativo
+        const prevCompletedText = stage.completedAt ? ` (conclusão anterior: ${stage.completedAt})` : '';
+        const justText = justification ? ` — Justificativa: ${justification}` : '';
         updated.completedAt = '';
+        updated.revalidationRequired = null;
         updated.history.unshift({
-          at: new Date().toISOString(),
-          action: `Etapa reaberta (de concluida para ${nextStatus})`,
+          at: nowIso,
+          action: `Etapa reaberta para "${nextStatus}"${prevCompletedText}${justText}`,
           status: updated.status,
           responsible: updated.responsible || 'Não informado'
         });
+
+        for (const sub of subsequentCompleted) {
+          const subHistory = sub.history ? [...sub.history] : [];
+          const subPrevCompleted = sub.completedAt ? ` (conclusão anterior: ${sub.completedAt})` : '';
+          subHistory.unshift({
+            at: nowIso,
+            action: `Marcada para revalidação devido à reabertura da Etapa ${stage.order} (${stage.name})${subPrevCompleted}${justText}`,
+            status: 'revalidacao_pendente',
+            responsible: updated.responsible || sub.responsible || 'Operador'
+          });
+          affectedSubsequent.push({
+            ...sub,
+            status: 'revalidacao_pendente',
+            completedAt: '',
+            revalidationRequired: {
+              since: nowIso,
+              reopenedStageOrder: stage.order,
+              reopenedStageName: stage.name,
+              justification,
+              operator: updated.responsible || 'Operador'
+            },
+            history: subHistory
+          });
+        }
       }
 
       if (nextStatus === 'concluida') {
@@ -130,17 +179,20 @@
           return;
         }
         if (!updated.completedAt) {
-          updated.completedAt = new Date().toISOString().slice(0, 10);
+          updated.completedAt = nowIso.slice(0, 10);
         }
+        updated.revalidationRequired = null;
         updated.history.unshift({
-          at: new Date().toISOString(),
-          action: 'Etapa concluída',
+          at: nowIso,
+          action: wasPendingReval
+            ? `Etapa revalidada e concluída${justification ? ` — ${justification}` : ''}`
+            : 'Etapa concluída',
           status: updated.status,
           responsible: updated.responsible || 'Não informado'
         });
       } else if (!isReopening) {
         updated.history.unshift({
-          at: new Date().toISOString(),
+          at: nowIso,
           action: `Status atualizado para ${updated.status}`,
           status: updated.status,
           responsible: updated.responsible || 'Não informado'
@@ -149,13 +201,25 @@
 
       try {
         await DB.putRecord('workflow_stages', updated);
+        for (const subStage of affectedSubsequent) {
+          await DB.putRecord('workflow_stages', subStage);
+        }
         await DB.logActivity(
           'workflow',
           stage.projectId,
-          isReopening ? `Etapa ${stage.order} reaberta (${stage.name})` : `Etapa ${stage.order} (${stage.name})`,
-          `Status: ${updated.status}`
+          isReopening
+            ? `Etapa ${stage.order} reaberta (${stage.name})`
+            : (wasPendingReval && nextStatus === 'concluida' ? `Etapa ${stage.order} revalidada (${stage.name})` : `Etapa ${stage.order} (${stage.name})`),
+          affectedSubsequent.length > 0
+            ? `Status: ${updated.status}; ${affectedSubsequent.length} etapa(s) marcada(s) para revalidação`
+            : `Status: ${updated.status}`
         );
-        UI.showToast(isReopening ? `Etapa ${stage.order} reaberta e registrada no histórico.` : `Etapa ${stage.order} atualizada.`, 'success');
+        UI.showToast(
+          isReopening
+            ? `Etapa ${stage.order} reaberta. ${affectedSubsequent.length} etapa(s) posterior(es) sinalizada(s) para revalidação.`
+            : (wasPendingReval && nextStatus === 'concluida' ? `Etapa ${stage.order} revalidada com sucesso.` : `Etapa ${stage.order} atualizada.`),
+          'success'
+        );
         UI.closeModal();
         if (onSaved) onSaved();
       } catch (err) {
@@ -191,6 +255,7 @@
       .sort((a, b) => a.order - b.order);
 
     const completedCount = stages.filter((s) => s.status === 'concluida').length;
+    const revalCount = stages.filter((s) => s.status === 'revalidacao_pendente').length;
 
     container.innerHTML = `
       <div class="card">
@@ -201,7 +266,10 @@
               ${activeList.map((p) => `<option value="${V.escapeHTML(p.id)}" ${p.id === selectedProjectId ? 'selected' : ''}>${V.escapeHTML(p.name)} (${V.escapeHTML(p.id)})</option>`).join('')}
             </select>
           </div>
-          <span class="badge badge-dark">${completedCount} / 8 etapas concluídas</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            ${revalCount > 0 ? `<span class="badge badge-warning">${revalCount} em revalidação</span>` : ''}
+            <span class="badge badge-dark">${completedCount} / 8 etapas concluídas</span>
+          </div>
         </div>
       </div>
 
@@ -220,6 +288,7 @@
                 <span><strong>Início:</strong> ${UI.formatDate(st.startedAt)}</span>
                 <span><strong>Conclusão:</strong> ${UI.formatDate(st.completedAt)}</span>
                 ${st.status === 'bloqueada' && st.blockReason ? `<span style="color: var(--color-error);"><strong>Bloqueio:</strong> ${V.escapeHTML(st.blockReason)}</span>` : ''}
+                ${st.status === 'revalidacao_pendente' && st.revalidationRequired ? `<span style="color: var(--color-warning-text);"><strong>Revalidar após:</strong> Etapa ${st.revalidationRequired.reopenedStageOrder}</span>` : ''}
               </div>
               <p style="font-size: 0.75rem; color: var(--color-text-muted);">${V.escapeHTML(ruleDef?.rule || '')}</p>
               <button type="button" class="btn btn-secondary-light btn-sm" data-stage-id="${V.escapeHTML(st.id)}" style="margin-top: auto;">Gerenciar etapa</button>

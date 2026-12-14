@@ -3,7 +3,7 @@
 
   const DB_NAME = root.TRAMA_DB_NAME || 'trama_operations_db';
   const DB_VERSION = root.TRAMA_DB_VERSION || 1;
-  const APP_VERSION = root.TRAMA_VERSION || '1.0.2';
+  const APP_VERSION = root.TRAMA_VERSION || '1.0.3';
   const STORES = [
     'projects',
     'clients',
@@ -191,9 +191,27 @@
     return client;
   }
 
+  async function assertProjectCanComplete(project) {
+    const [stages, pendings, audits, deliveries] = await Promise.all([
+      getByIndex('workflow_stages', 'projectId', project.id),
+      getByIndex('pending_items', 'projectId', project.id),
+      getByIndex('audits', 'projectId', project.id),
+      getByIndex('deliveries', 'projectId', project.id)
+    ]);
+    const check = root.TramaValidation.validateProjectCompletion(project, stages, pendings, audits, deliveries);
+    if (!check.valid) {
+      throw new Error(`Conclusão bloqueada: ${check.errors.join(' ')}`);
+    }
+  }
+
   async function verifyRelationshipIntegrity(storeName, record) {
-    if (storeName === 'projects' && record.clientId) {
-      await assertClientExists(record.clientId);
+    if (storeName === 'projects') {
+      if (record.clientId) {
+        await assertClientExists(record.clientId);
+      }
+      if (record.status === 'Concluído') {
+        await assertProjectCanComplete(record);
+      }
     }
     if (['tasks', 'pending_items', 'audits', 'deliveries', 'workflow_stages'].includes(storeName)) {
       await assertProjectExists(record.projectId);
@@ -410,6 +428,7 @@
     getByIndex,
     assertProjectExists,
     assertClientExists,
+    assertProjectCanComplete,
     verifyRelationshipIntegrity,
     getProjectDependencies,
     deleteProjectSafely,

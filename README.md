@@ -1,13 +1,13 @@
-# TRAMA OPERATIONS (v1.0.2)
+# TRAMA OPERATIONS (v1.0.3)
 
 Sistema de gestão e controle operacional da **TRAMA**, desenvolvido como PWA instalável com armazenamento local estruturado em **IndexedDB**.
 
-## Novidades da Versão v1.0.2
+## Novidades da Versão v1.0.3
 
-- **Fonte única de versão (`version.js`):** A versão `1.0.2` é centralizada em `version.js` e consumida por `index.html` (`app.js`), `sw.js`, `database.js` e `backup.js`, eliminando divergências entre interface, cache e exportação.
-- **Cópia de segurança pré-restauração aprimorada:** Antes de substituir os dados, o sistema gera a cópia de segurança, dispara o download imediato para a pasta local do usuário e persiste uma cópia no store `meta` do IndexedDB para recuperação posterior.
-- **Proteção contra exclusão de projetos dependentes:** `deleteProjectSafely()` bloqueia a exclusão de projetos que possuam registros em `workflow_stages`, `tasks`, `pending_items`, `audits` ou `deliveries`, orientando o uso do arquivamento.
-- **Política explícita de compatibilidade de backups:** `validation.js` distingue backups compatíveis (`1.0.2`), versões anteriores compatíveis (`1.0.0`, `1.0.1`), versões futuras não suportadas e arquivos inválidos.
+- **Reabertura e revalidação de etapas (`workflow.js`, `validation.js`):** Ao reabrir uma etapa concluída, todas as etapas posteriores concluídas são marcadas como `revalidacao_pendente`, preservando o histórico anterior e exigindo revalidação sequencial.
+- **Conclusão protegida de projetos (`projects.js`, `database.js`, `validation.js`):** Um projeto só pode receber o status `Concluído` quando todas as 8 etapas estiverem concluídas (sem pendências de revalidação), com entrega concluída e sem pendências críticas abertas. A regra é aplicada tanto na interface quanto na camada IndexedDB.
+- **Reabertura limpa de projetos (`projects.js`):** Ao reabrir um projeto concluído para um status ativo, `completedAt` é limpo, `reopenedAt` é registrado e a data de conclusão anterior permanece preservada no histórico.
+- **Service Worker rigoroso (`sw.js`):** Separação entre `ESSENTIAL_ASSETS` e `OPTIONAL_ASSETS`. Qualquer falha em recurso essencial aborta a instalação sem remover o cache anterior funcional.
 
 ## Estrutura de Arquivos (Pasta Única / Raiz)
 
@@ -30,6 +30,6 @@ Todos os arquivos residem na raiz para facilitar o deploy direto no GitHub Pages
 
 ## Publicação no GitHub Pages
 
-1. Envie todos os arquivos (incluindo `version.js` e `sw.js` atualizados) para a raiz da branch `main` do repositório `trama-operations`.
-2. Em **Settings > Pages**, verifique se o último commit foi publicado em **Deploy from a branch** (`main`, pasta `/ (root)`).
-3. Ao acessar `https://<seu-usuario>.github.io/trama-operations/`, caso o navegador ainda exiba cache antigo, clique em **"Atualizar agora"** no banner do PWA ou recarregue com limpeza de cache.
+1. Envie todos os arquivos para a raiz da branch `main` do repositório `trama-operations`.
+2. Em **Settings > Pages**, confirme **Deploy from a branch** (`main`, pasta `/ (root)`).
+3. Ao acessar `https://<seu-usuario>.github.io/trama-operations/`, clique em **"Atualizar agora"** caso o banner de atualização do PWA seja exibido.

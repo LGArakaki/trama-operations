@@ -24,6 +24,7 @@
         responsible: '',
         notes: '',
         blockReason: '',
+        revalidationRequired: null,
         history: []
       });
     }
@@ -101,6 +102,23 @@
       const formData = new FormData(e.target);
       const clientId = String(formData.get('clientId') || '').trim();
       const selectedClient = (clients || []).find((c) => c.id === clientId);
+      const nextStatus = String(formData.get('status') || 'Planejamento');
+      const nowIso = new Date().toISOString();
+
+      const wasCompleted = isEdit && existingProject.status === 'Concluído';
+      const isReopening = wasCompleted && nextStatus !== 'Concluído' && nextStatus !== 'Arquivado';
+      const isConcluding = nextStatus === 'Concluído';
+
+      let completedAt = existingProject?.completedAt || '';
+      let reopenedAt = existingProject?.reopenedAt || '';
+
+      if (isConcluding) {
+        completedAt = wasCompleted && existingProject.completedAt ? existingProject.completedAt : nowIso;
+      } else if (isReopening) {
+        // Não manter data de conclusão em projeto reaberto como ativo
+        completedAt = '';
+        reopenedAt = nowIso;
+      }
 
       const record = {
         id: String(formData.get('id') || '').trim(),
@@ -109,14 +127,13 @@
         clientName: selectedClient ? selectedClient.name : '',
         description: String(formData.get('description') || '').trim(),
         service: String(formData.get('service') || '').trim(),
-        createdAt: existingProject ? existingProject.createdAt : new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        completedAt: formData.get('status') === 'Concluído'
-          ? (existingProject?.completedAt || new Date().toISOString())
-          : (existingProject?.completedAt || ''),
+        createdAt: existingProject ? existingProject.createdAt : nowIso,
+        updatedAt: nowIso,
+        completedAt,
+        reopenedAt,
         deadline: String(formData.get('deadline') || '').trim(),
         priority: String(formData.get('priority') || 'Média'),
-        status: String(formData.get('status') || 'Planejamento'),
+        status: nextStatus,
         notes: String(formData.get('notes') || '').trim(),
         history: existingProject?.history ? [...existingProject.history] : []
       };
@@ -130,16 +147,37 @@
 
       try {
         if (isEdit) {
-          record.history.unshift({
-            at: new Date().toISOString(),
-            action: `Projeto atualizado (Status: ${record.status})`
-          });
+          if (isReopening) {
+            const prevCompletedLabel = existingProject.completedAt
+              ? UI.formatDateTime(existingProject.completedAt)
+              : 'não registrada';
+            record.history.unshift({
+              at: nowIso,
+              action: `Projeto reaberto para "${nextStatus}" (conclusão anterior: ${prevCompletedLabel})`
+            });
+          } else if (isConcluding && !wasCompleted) {
+            record.history.unshift({
+              at: nowIso,
+              action: 'Projeto concluído após validação da Etapa 8'
+            });
+          } else {
+            record.history.unshift({
+              at: nowIso,
+              action: `Projeto atualizado (Status: ${record.status})`
+            });
+          }
+
           await DB.putRecord('projects', record);
-          await DB.logActivity('project', record.id, 'Projeto editado', `${record.name} (${record.id})`);
-          UI.showToast('Projeto atualizado com sucesso.', 'success');
+          await DB.logActivity(
+            'project',
+            record.id,
+            isReopening ? 'Projeto reaberto' : 'Projeto editado',
+            `${record.name} (${record.id})`
+          );
+          UI.showToast(isReopening ? 'Projeto reaberto e histórico preservado.' : 'Projeto atualizado com sucesso.', 'success');
         } else {
           record.history.unshift({
-            at: new Date().toISOString(),
+            at: nowIso,
             action: 'Projeto criado'
           });
           await DB.addUnique('projects', record);
@@ -190,6 +228,14 @@
         <div>
           <div class="detail-item-label">Prazo</div>
           <div class="detail-item-value">${UI.formatDate(project.deadline)}</div>
+        </div>
+        <div>
+          <div class="detail-item-label">Conclusão</div>
+          <div class="detail-item-value">${project.completedAt ? UI.formatDateTime(project.completedAt) : '—'}</div>
+        </div>
+        <div>
+          <div class="detail-item-label">Última Reabertura</div>
+          <div class="detail-item-value">${project.reopenedAt ? UI.formatDateTime(project.reopenedAt) : '—'}</div>
         </div>
         <div>
           <div class="detail-item-label">Prioridade</div>
@@ -381,7 +427,7 @@
           project.status = isArchived ? 'Planejamento' : 'Arquivado';
           project.updatedAt = new Date().toISOString();
           project.history = project.history || [];
-          project.history.unshift({ at: new Date().toISOString(), action: isArchived ? 'Projeto reativado' : 'Projeto arquivado' });
+          project.history.unshift({ at: project.updatedAt, action: isArchived ? 'Projeto reativado' : 'Projeto arquivado' });
           await DB.putRecord('projects', project);
           await DB.logActivity('project', project.id, isArchived ? 'Projeto reativado' : 'Projeto arquivado', project.name);
           UI.showToast(isArchived ? 'Projeto reativado.' : 'Projeto arquivado.', 'success');
