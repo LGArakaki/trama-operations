@@ -3,7 +3,7 @@
 
   const DB_NAME = root.TRAMA_DB_NAME || 'trama_operations_db';
   const DB_VERSION = root.TRAMA_DB_VERSION || 1;
-  const APP_VERSION = root.TRAMA_VERSION || '1.0.3';
+  const APP_VERSION = root.TRAMA_VERSION || '1.0.4';
   const STORES = [
     'projects',
     'clients',
@@ -204,6 +204,25 @@
     }
   }
 
+  async function assertWorkflowStageCanComplete(stageRecord) {
+    const [allStages, audits, pendings, deliveries] = await Promise.all([
+      getByIndex('workflow_stages', 'projectId', stageRecord.projectId),
+      getByIndex('audits', 'projectId', stageRecord.projectId),
+      getByIndex('pending_items', 'projectId', stageRecord.projectId),
+      getByIndex('deliveries', 'projectId', stageRecord.projectId)
+    ]);
+    const check = root.TramaValidation.validateStageCompletion(
+      stageRecord,
+      allStages,
+      audits,
+      pendings,
+      deliveries
+    );
+    if (!check.valid) {
+      throw new Error(`Conclusão da etapa bloqueada: ${check.errors.join(' ')}`);
+    }
+  }
+
   async function verifyRelationshipIntegrity(storeName, record) {
     if (storeName === 'projects') {
       if (record.clientId) {
@@ -215,6 +234,15 @@
     }
     if (['tasks', 'pending_items', 'audits', 'deliveries', 'workflow_stages'].includes(storeName)) {
       await assertProjectExists(record.projectId);
+    }
+    if (storeName === 'workflow_stages') {
+      const stageCheck = root.TramaValidation.validateWorkflowStage(record);
+      if (!stageCheck.valid) {
+        throw new Error(`Etapa inválida: ${stageCheck.errors.join(' ')}`);
+      }
+      if (record.status === 'concluida') {
+        await assertWorkflowStageCanComplete(record);
+      }
     }
   }
 
@@ -312,6 +340,66 @@
   async function putRecord(storeName, record) {
     await verifyRelationshipIntegrity(storeName, record);
     return withStore(storeName, 'readwrite', (store) => store.put(record));
+  }
+
+  async function putWorkflowStagesAtomic(records, activityMeta = null) {
+    if (!Array.isArray(records) || records.length === 0) {
+      throw new Error('Nenhuma etapa informada para atualização atômica.');
+    }
+
+    for (const rec of records) {
+      await verifyRelationshipIntegrity('workflow_stages', rec);
+    }
+
+    const db = await openDatabase();
+    const storeNames = activityMeta ? ['workflow_stages', 'activity_logs'] : ['workflow_stages'];
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeNames, 'readwrite');
+      const stageStore = tx.objectStore('workflow_stages');
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      try {
+        for (const rec of records) {
+          stageStore.put(rec);
+        }
+        if (activityMeta) {
+          const logStore = tx.objectStore('activity_logs');
+          logStore.put({
+            id: `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+            entityType: activityMeta.entityType || 'workflow',
+            entityId: activityMeta.entityId,
+            action: activityMeta.action,
+            details: activityMeta.details,
+            timestamp: new Date().toISOString()
+          });
+        }
+      } catch (err) {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(true);
+        }
+      };
+      tx.onerror = () => {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(tx.error || new Error('Falha na atualização atômica das etapas. Alterações revertidas.'));
+      };
+      tx.onabort = () => {
+        fail(tx.error || new Error('Atualização atômica das etapas abortada. Nenhuma alteração foi persistida.'));
+      };
+    });
   }
 
   function deleteRecord(storeName, id) {
@@ -429,11 +517,13 @@
     assertProjectExists,
     assertClientExists,
     assertProjectCanComplete,
+    assertWorkflowStageCanComplete,
     verifyRelationshipIntegrity,
     getProjectDependencies,
     deleteProjectSafely,
     addUnique,
     putRecord,
+    putWorkflowStagesAtomic,
     deleteRecord,
     logActivity,
     exportAllData,

@@ -1,13 +1,13 @@
-# TRAMA OPERATIONS (v1.0.3)
+# TRAMA OPERATIONS (v1.0.4)
 
 Sistema de gestão e controle operacional da **TRAMA**, desenvolvido como PWA instalável com armazenamento local estruturado em **IndexedDB**.
 
-## Novidades da Versão v1.0.3
+## Novidades da Versão v1.0.4
 
-- **Reabertura e revalidação de etapas (`workflow.js`, `validation.js`):** Ao reabrir uma etapa concluída, todas as etapas posteriores concluídas são marcadas como `revalidacao_pendente`, preservando o histórico anterior e exigindo revalidação sequencial.
-- **Conclusão protegida de projetos (`projects.js`, `database.js`, `validation.js`):** Um projeto só pode receber o status `Concluído` quando todas as 8 etapas estiverem concluídas (sem pendências de revalidação), com entrega concluída e sem pendências críticas abertas. A regra é aplicada tanto na interface quanto na camada IndexedDB.
-- **Reabertura limpa de projetos (`projects.js`):** Ao reabrir um projeto concluído para um status ativo, `completedAt` é limpo, `reopenedAt` é registrado e a data de conclusão anterior permanece preservada no histórico.
-- **Service Worker rigoroso (`sw.js`):** Separação entre `ESSENTIAL_ASSETS` e `OPTIONAL_ASSETS`. Qualquer falha em recurso essencial aborta a instalação sem remover o cache anterior funcional.
+- **Revalidação abrangente de etapas posteriores (`workflow.js`, `validation.js`):** Ao reabrir uma etapa concluída, todas as etapas posteriores já iniciadas ou concluídas (`concluida`, `em_andamento` e `bloqueada`) são marcadas como `revalidacao_pendente`, preservando o histórico anterior sem duplicar registros em etapas já pendentes e mantendo etapas `nao_iniciada` intactas.
+- **Proteção definitiva na camada de dados (`database.js`, `validation.js`):** `DB.putRecord` e `DB.addUnique` em `workflow_stages` validam automaticamente responsável, data de início, dependências anteriores, ausência de pendências de revalidação e critérios específicos de Auditoria (Etapa 7) e Conclusão (Etapa 8), impedindo que gravações diretas contornem as regras operacionais.
+- **Atomicidade na reabertura de etapas (`database.js`, `workflow.js`):** Nova operação `DB.putWorkflowStagesAtomic` utilizando transação única `readwrite` no IndexedDB para gravar a etapa reaberta, todas as etapas afetadas e o log de atividade. Em caso de falha, todas as alterações da operação são revertidas automaticamente.
+- **Versão centralizada (`version.js`):** Atualização única para `1.0.4` refletida na interface, `sw.js`, `database.js` e compatibilidade de backups (`1.0.0`–`1.0.3` aceitos).
 
 ## Estrutura de Arquivos (Pasta Única / Raiz)
 

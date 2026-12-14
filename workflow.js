@@ -121,10 +121,13 @@
 
       const affectedSubsequent = [];
       if (isReopening) {
-        const subsequentCompleted = allStages.filter((s) => s.order > stage.order && s.status === 'concluida');
-        const subsequentNames = subsequentCompleted.map((s) => `${s.order}. ${s.name}`).join(', ');
-        const msg = subsequentCompleted.length > 0
-          ? `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la marcará as etapas posteriores (${subsequentNames}) como "Revalidação pendente" até serem revisadas na ordem do fluxo. Todo o histórico anterior será preservado. Continuar?`
+        const eligibleStatuses = V.STAGE_REVALIDATION_ELIGIBLE_STATUSES || ['concluida', 'em_andamento', 'bloqueada'];
+        const subsequentAffected = allStages.filter(
+          (s) => s.order > stage.order && eligibleStatuses.includes(s.status)
+        );
+        const subsequentNames = subsequentAffected.map((s) => `${s.order}. ${s.name}`).join(', ');
+        const msg = subsequentAffected.length > 0
+          ? `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la marcará as etapas posteriores iniciadas ou concluídas (${subsequentNames}) como "Revalidação pendente" até serem revisadas na ordem do fluxo. Etapas não iniciadas não serão alteradas e todo o histórico anterior será preservado. Continuar?`
           : `A Etapa ${stage.order} (${stage.name}) já estava concluída. Reabri-la exigirá nova validação para concluir novamente. O histórico anterior será preservado. Continuar?`;
 
         const confirmed = await UI.confirmAction('Reabrir etapa já concluída', msg, 'Reabrir etapa');
@@ -142,12 +145,14 @@
           responsible: updated.responsible || 'Não informado'
         });
 
-        for (const sub of subsequentCompleted) {
+        for (const sub of subsequentAffected) {
           const subHistory = sub.history ? [...sub.history] : [];
-          const subPrevCompleted = sub.completedAt ? ` (conclusão anterior: ${sub.completedAt})` : '';
+          const subPrevInfo = sub.completedAt
+            ? ` (conclusão anterior: ${sub.completedAt})`
+            : ` (status anterior: ${sub.status})`;
           subHistory.unshift({
             at: nowIso,
-            action: `Marcada para revalidação devido à reabertura da Etapa ${stage.order} (${stage.name})${subPrevCompleted}${justText}`,
+            action: `Marcada para revalidação devido à reabertura da Etapa ${stage.order} (${stage.name})${subPrevInfo}${justText}`,
             status: 'revalidacao_pendente',
             responsible: updated.responsible || sub.responsible || 'Operador'
           });
@@ -159,6 +164,7 @@
               since: nowIso,
               reopenedStageOrder: stage.order,
               reopenedStageName: stage.name,
+              previousStatus: sub.status,
               justification,
               operator: updated.responsible || 'Operador'
             },
@@ -200,20 +206,24 @@
       }
 
       try {
-        await DB.putRecord('workflow_stages', updated);
-        for (const subStage of affectedSubsequent) {
-          await DB.putRecord('workflow_stages', subStage);
+        if (isReopening) {
+          await DB.putWorkflowStagesAtomic([updated, ...affectedSubsequent], {
+            entityType: 'workflow',
+            entityId: stage.projectId,
+            action: `Etapa ${stage.order} reaberta (${stage.name})`,
+            details: affectedSubsequent.length > 0
+              ? `Status: ${updated.status}; ${affectedSubsequent.length} etapa(s) marcada(s) para revalidação`
+              : `Status: ${updated.status}`
+          });
+        } else {
+          await DB.putRecord('workflow_stages', updated);
+          await DB.logActivity(
+            'workflow',
+            stage.projectId,
+            wasPendingReval && nextStatus === 'concluida' ? `Etapa ${stage.order} revalidada (${stage.name})` : `Etapa ${stage.order} (${stage.name})`,
+            `Status: ${updated.status}`
+          );
         }
-        await DB.logActivity(
-          'workflow',
-          stage.projectId,
-          isReopening
-            ? `Etapa ${stage.order} reaberta (${stage.name})`
-            : (wasPendingReval && nextStatus === 'concluida' ? `Etapa ${stage.order} revalidada (${stage.name})` : `Etapa ${stage.order} (${stage.name})`),
-          affectedSubsequent.length > 0
-            ? `Status: ${updated.status}; ${affectedSubsequent.length} etapa(s) marcada(s) para revalidação`
-            : `Status: ${updated.status}`
-        );
         UI.showToast(
           isReopening
             ? `Etapa ${stage.order} reaberta. ${affectedSubsequent.length} etapa(s) posterior(es) sinalizada(s) para revalidação.`

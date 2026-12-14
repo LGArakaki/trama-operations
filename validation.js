@@ -1,8 +1,8 @@
 (function (root) {
   'use strict';
 
-  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.3';
-  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2'];
+  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.4';
+  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2', '1.0.3'];
 
   const PROJECT_STATUSES = ['Planejamento', 'Em andamento', 'Em auditoria', 'Concluído', 'Pausado', 'Arquivado'];
   const PRIORITIES = ['Baixa', 'Média', 'Alta', 'Crítica'];
@@ -19,6 +19,7 @@
   const AUDIT_DECISIONS = ['Aprovado', 'Reprovado', 'Correção solicitada'];
   const DELIVERY_STATUSES = ['Em preparação', 'Concluída'];
   const STAGE_STATUSES = ['nao_iniciada', 'em_andamento', 'bloqueada', 'revalidacao_pendente', 'concluida'];
+  const STAGE_REVALIDATION_ELIGIBLE_STATUSES = ['concluida', 'em_andamento', 'bloqueada'];
 
   const WORKFLOW_STAGES = [
     { order: 1, key: 'entrada', name: 'Entrada', rule: 'Registrar início e responsável antes de concluir.' },
@@ -223,6 +224,9 @@
       errors.push('É obrigatório informar o responsável pela etapa.');
     }
     if (stage.order > 1) {
+      const earlierPendingReval = (allStages || []).find(
+        (s) => s.order < stage.order && s.status === 'revalidacao_pendente'
+      );
       const prev = (allStages || []).find((s) => s.order === stage.order - 1);
       if (!prev || prev.status !== 'concluida') {
         if (prev && prev.status === 'revalidacao_pendente') {
@@ -230,6 +234,9 @@
         } else {
           errors.push(`A etapa anterior (${stage.order - 1}) precisa estar concluída.`);
         }
+      }
+      if (earlierPendingReval && (!prev || prev.order !== earlierPendingReval.order)) {
+        errors.push(`Existe dependência anterior (${earlierPendingReval.order}. ${earlierPendingReval.name}) pendente de revalidação.`);
       }
     }
     if (stage.order === 7) {
@@ -399,6 +406,7 @@
     AUDIT_DECISIONS,
     DELIVERY_STATUSES,
     STAGE_STATUSES,
+    STAGE_REVALIDATION_ELIGIBLE_STATUSES,
     WORKFLOW_STAGES,
     escapeHTML,
     generateId,
