@@ -100,12 +100,10 @@
 
       try {
         if (isEdit) {
-          await DB.putRecord('pending_items', record);
-          await DB.logActivity('pending', record.id, 'Pendência atualizada', `${record.category} (${record.status})`);
+          await DB.putRecordWithLog('pending_items', record, { entityType: 'pending', entityId: record.id, action: 'Pendência atualizada', details: `${record.category} (${record.status})` });
           UI.showToast('Pendência atualizada.', 'success');
         } else {
-          await DB.addUnique('pending_items', record);
-          await DB.logActivity('pending', record.id, 'Pendência aberta', record.category);
+          await DB.addUniqueWithLog('pending_items', record, { entityType: 'pending', entityId: record.id, action: 'Pendência aberta', details: record.category });
           UI.showToast('Pendência registrada.', 'success');
         }
         UI.closeModal();
@@ -204,8 +202,7 @@
         } else if (action === 'delete') {
           const ok = await UI.confirmAction('Excluir pendência', `Deseja excluir a pendência ${item.id}?`, 'Excluir');
           if (!ok) return;
-          await DB.deleteRecord('pending_items', id);
-          await DB.logActivity('pending', id, 'Pendência excluída', item.category);
+          await DB.deleteRecordWithLog('pending_items', id, { entityType: 'pending', entityId: id, action: 'Pendência excluída', details: item.category });
           UI.showToast('Pendência excluída.', 'success');
           reload();
         }

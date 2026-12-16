@@ -79,12 +79,10 @@
 
       try {
         if (isEdit) {
-          await DB.putRecord('clients', record);
-          await DB.logActivity('client', record.id, 'Cliente atualizado', record.name);
+          await DB.putRecordWithLog('clients', record, { entityType: 'client', entityId: record.id, action: 'Cliente atualizado', details: record.name });
           UI.showToast('Cliente atualizado.', 'success');
         } else {
-          await DB.addUnique('clients', record);
-          await DB.logActivity('client', record.id, 'Cliente cadastrado', record.name);
+          await DB.addUniqueWithLog('clients', record, { entityType: 'client', entityId: record.id, action: 'Cliente cadastrado', details: record.name });
           UI.showToast('Cliente cadastrado.', 'success');
         }
         UI.closeModal();
@@ -188,8 +186,7 @@
             'Excluir'
           );
           if (!ok) return;
-          await DB.deleteRecord('clients', id);
-          await DB.logActivity('client', id, 'Cliente excluído', client.name);
+          await DB.deleteRecordWithLog('clients', id, { entityType: 'client', entityId: id, action: 'Cliente excluído', details: client.name });
           UI.showToast('Cliente excluído.', 'success');
           reload();
         }

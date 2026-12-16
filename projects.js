@@ -7,26 +7,30 @@
 
   let currentFilter = { search: '', status: 'TODOS', priority: 'TODAS', showArchived: false };
 
+  function buildInitialStages(projectId) {
+    return V.WORKFLOW_STAGES.map((stage) => ({
+      id: `${projectId}::${stage.order}`,
+      projectId,
+      order: stage.order,
+      key: stage.key,
+      name: stage.name,
+      status: 'nao_iniciada',
+      startedAt: '',
+      completedAt: '',
+      responsible: '',
+      notes: '',
+      blockReason: '',
+      revalidationRequired: null,
+      history: []
+    }));
+  }
+
   async function initProjectWorkflow(projectId) {
     const existing = await DB.getByIndex('workflow_stages', 'projectId', projectId);
     if (existing.length > 0) return;
 
-    for (const stage of V.WORKFLOW_STAGES) {
-      await DB.putRecord('workflow_stages', {
-        id: `${projectId}::${stage.order}`,
-        projectId,
-        order: stage.order,
-        key: stage.key,
-        name: stage.name,
-        status: 'nao_iniciada',
-        startedAt: '',
-        completedAt: '',
-        responsible: '',
-        notes: '',
-        blockReason: '',
-        revalidationRequired: null,
-        history: []
-      });
+    for (const stage of buildInitialStages(projectId)) {
+      await DB.putRecord('workflow_stages', stage);
     }
   }
 
@@ -167,21 +171,24 @@
             });
           }
 
-          await DB.putRecord('projects', record);
-          await DB.logActivity(
-            'project',
-            record.id,
-            isReopening ? 'Projeto reaberto' : 'Projeto editado',
-            `${record.name} (${record.id})`
-          );
+          await DB.putRecordWithLog('projects', record, {
+            entityType: 'project',
+            entityId: record.id,
+            action: isReopening ? 'Projeto reaberto' : 'Projeto editado',
+            details: `${record.name} (${record.id})`
+          });
           UI.showToast(isReopening ? 'Projeto reaberto e histórico preservado.' : 'Projeto atualizado com sucesso.', 'success');
         } else {
           record.history.unshift({
             at: nowIso,
             action: 'Projeto criado'
           });
-          await DB.addUnique('projects', record);
-          await DB.logActivity('project', record.id, 'Projeto criado', `${record.name} (${record.id})`);
+          await DB.createProjectWithWorkflowAtomic(record, buildInitialStages(record.id), {
+            entityType: 'project',
+            entityId: record.id,
+            action: 'Projeto criado',
+            details: `${record.name} (${record.id})`
+          });
           UI.showToast('Projeto criado com sucesso.', 'success');
         }
         UI.closeModal();
@@ -428,8 +435,12 @@
           project.updatedAt = new Date().toISOString();
           project.history = project.history || [];
           project.history.unshift({ at: project.updatedAt, action: isArchived ? 'Projeto reativado' : 'Projeto arquivado' });
-          await DB.putRecord('projects', project);
-          await DB.logActivity('project', project.id, isArchived ? 'Projeto reativado' : 'Projeto arquivado', project.name);
+          await DB.putRecordWithLog('projects', project, {
+            entityType: 'project',
+            entityId: project.id,
+            action: isArchived ? 'Projeto reativado' : 'Projeto arquivado',
+            details: project.name
+          });
           UI.showToast(isArchived ? 'Projeto reativado.' : 'Projeto arquivado.', 'success');
           reload();
         } else if (action === 'delete') {
@@ -450,8 +461,12 @@
           );
           if (!ok) return;
           try {
-            await DB.deleteProjectSafely(id);
-            await DB.logActivity('project', id, 'Projeto excluído', project.name);
+            await DB.deleteProjectSafely(id, {
+              entityType: 'project',
+              entityId: id,
+              action: 'Projeto excluído',
+              details: project.name
+            });
             UI.showToast('Projeto excluído.', 'success');
             reload();
           } catch (err) {

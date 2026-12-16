@@ -3,7 +3,7 @@
 
   const DB_NAME = root.TRAMA_DB_NAME || 'trama_operations_db';
   const DB_VERSION = root.TRAMA_DB_VERSION || 1;
-  const APP_VERSION = root.TRAMA_VERSION || '1.0.4';
+  const APP_VERSION = root.TRAMA_VERSION || '1.0.5';
   const STORES = [
     'projects',
     'clients',
@@ -266,7 +266,18 @@
     return { total, counts };
   }
 
-  async function deleteProjectSafely(projectId) {
+  function buildActivityEntry(entityType, entityId, action, details) {
+    return {
+      id: `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+      entityType,
+      entityId,
+      action,
+      details,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  async function deleteProjectSafely(projectId, activityMeta = null) {
     const project = await getById('projects', projectId);
     if (!project) {
       throw new Error('Projeto não encontrado.');
@@ -282,6 +293,9 @@
       throw new Error(
         `Exclusão bloqueada: o projeto possui registros associados (${parts.join(', ')}). Utilize a opção Arquivar para preservar a rastreabilidade.`
       );
+    }
+    if (activityMeta) {
+      return deleteRecordWithLog('projects', projectId, activityMeta);
     }
     return deleteRecord('projects', projectId);
   }
@@ -406,6 +420,233 @@
     return withStore(storeName, 'readwrite', (store) => store.delete(id));
   }
 
+  async function addUniqueWithLog(storeName, record, activityMeta) {
+    if (!record || !record.id || !String(record.id).trim()) {
+      throw new Error('Registro inválido: ID único é obrigatório.');
+    }
+    await verifyRelationshipIntegrity(storeName, record);
+
+    const db = await openDatabase();
+    const storeNames = storeName === 'activity_logs' ? ['activity_logs'] : [storeName, 'activity_logs'];
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeNames, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const logStore = tx.objectStore('activity_logs');
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      const req = store.add(record);
+      req.onerror = (event) => {
+        const err = req.error;
+        if (err && err.name === 'ConstraintError') {
+          event.preventDefault();
+          try { tx.abort(); } catch (_) { /* ignore */ }
+          fail(new Error(`Já existe um registro com o ID "${record.id}".`));
+        } else {
+          try { tx.abort(); } catch (_) { /* ignore */ }
+          fail(err || new Error(`Erro ao gravar registro em "${storeName}".`));
+        }
+      };
+
+      try {
+        if (activityMeta) {
+          logStore.put(buildActivityEntry(
+            activityMeta.entityType,
+            activityMeta.entityId,
+            activityMeta.action,
+            activityMeta.details
+          ));
+        }
+      } catch (err) {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(record.id);
+        }
+      };
+      tx.onerror = () => {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(tx.error || new Error(`Falha na transação de "${storeName}".`));
+      };
+      tx.onabort = () => {
+        fail(tx.error || new Error(`Gravação cancelada em "${storeName}".`));
+      };
+    });
+  }
+
+  async function putRecordWithLog(storeName, record, activityMeta) {
+    await verifyRelationshipIntegrity(storeName, record);
+    const db = await openDatabase();
+    const storeNames = storeName === 'activity_logs' ? ['activity_logs'] : [storeName, 'activity_logs'];
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeNames, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const logStore = tx.objectStore('activity_logs');
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      try {
+        store.put(record);
+        if (activityMeta) {
+          logStore.put(buildActivityEntry(
+            activityMeta.entityType,
+            activityMeta.entityId,
+            activityMeta.action,
+            activityMeta.details
+          ));
+        }
+      } catch (err) {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(record.id || true);
+        }
+      };
+      tx.onerror = () => {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(tx.error || new Error(`Falha ao gravar em "${storeName}".`));
+      };
+      tx.onabort = () => fail(tx.error || new Error(`Transação abortada em "${storeName}".`));
+    });
+  }
+
+  async function deleteRecordWithLog(storeName, id, activityMeta) {
+    const db = await openDatabase();
+    const storeNames = storeName === 'activity_logs' ? ['activity_logs'] : [storeName, 'activity_logs'];
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeNames, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const logStore = tx.objectStore('activity_logs');
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      try {
+        store.delete(id);
+        if (activityMeta) {
+          logStore.put(buildActivityEntry(
+            activityMeta.entityType,
+            activityMeta.entityId,
+            activityMeta.action,
+            activityMeta.details
+          ));
+        }
+      } catch (err) {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(true);
+        }
+      };
+      tx.onerror = () => {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(tx.error || new Error(`Falha ao excluir em "${storeName}".`));
+      };
+      tx.onabort = () => fail(tx.error || new Error(`Exclusão abortada em "${storeName}".`));
+    });
+  }
+
+  async function createProjectWithWorkflowAtomic(projectRecord, stageRecords, activityMeta) {
+    if (!projectRecord || !projectRecord.id) {
+      throw new Error('Projeto inválido.');
+    }
+    if (projectRecord.clientId) {
+      await assertClientExists(projectRecord.clientId);
+    }
+    if (projectRecord.status === 'Concluído') {
+      throw new Error('Novo projeto não pode ser criado diretamente como Concluído.');
+    }
+
+    const db = await openDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['projects', 'workflow_stages', 'activity_logs'], 'readwrite');
+      const projectStore = tx.objectStore('projects');
+      const stageStore = tx.objectStore('workflow_stages');
+      const logStore = tx.objectStore('activity_logs');
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      const req = projectStore.add(projectRecord);
+      req.onerror = (event) => {
+        const err = req.error;
+        if (err && err.name === 'ConstraintError') {
+          event.preventDefault();
+          try { tx.abort(); } catch (_) { /* ignore */ }
+          fail(new Error(`Já existe um projeto com o ID "${projectRecord.id}".`));
+        } else {
+          try { tx.abort(); } catch (_) { /* ignore */ }
+          fail(err || new Error('Erro ao criar projeto.'));
+        }
+      };
+
+      try {
+        for (const st of stageRecords) {
+          stageStore.put(st);
+        }
+        if (activityMeta) {
+          logStore.put(buildActivityEntry(
+            activityMeta.entityType || 'project',
+            activityMeta.entityId || projectRecord.id,
+            activityMeta.action,
+            activityMeta.details
+          ));
+        }
+      } catch (err) {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve(projectRecord.id);
+        }
+      };
+      tx.onerror = () => {
+        try { tx.abort(); } catch (_) { /* ignore */ }
+        fail(tx.error || new Error('Falha ao criar projeto e etapas. Operação revertida.'));
+      };
+      tx.onabort = () => fail(tx.error || new Error('Criação de projeto abortada. Nenhuma alteração foi persistida.'));
+    });
+  }
+
   async function logActivity(entityType, entityId, action, details) {
     const entry = {
       id: `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
@@ -419,24 +660,57 @@
   }
 
   async function exportAllData() {
-    const data = {};
-    const counts = {};
-    for (const storeName of STORES) {
-      if (storeName === 'meta') continue;
-      const items = (await getAll(storeName)) || [];
-      data[storeName] = items;
-      counts[storeName] = items.length;
-    }
-    return {
-      app: 'TRAMA_OPERATIONS',
-      appVersion: APP_VERSION,
-      schemaVersion: APP_VERSION,
-      dbName: DB_NAME,
-      dbVersion: DB_VERSION,
-      exportedAt: new Date().toISOString(),
-      counts,
-      data
-    };
+    const db = await openDatabase();
+    const targetStores = STORES.filter((s) => s !== 'meta');
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(targetStores, 'readonly');
+      const data = {};
+      const counts = {};
+      let settled = false;
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      try {
+        for (const storeName of targetStores) {
+          const store = tx.objectStore(storeName);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            const items = req.result || [];
+            data[storeName] = items;
+            counts[storeName] = items.length;
+          };
+          req.onerror = () => {
+            fail(req.error || new Error(`Falha ao exportar coleção "${storeName}".`));
+          };
+        }
+      } catch (err) {
+        fail(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve({
+            app: 'TRAMA_OPERATIONS',
+            appVersion: APP_VERSION,
+            schemaVersion: APP_VERSION,
+            dbName: DB_NAME,
+            dbVersion: DB_VERSION,
+            exportedAt: new Date().toISOString(),
+            counts,
+            data
+          });
+        }
+      };
+      tx.onerror = () => fail(tx.error || new Error('Falha na transação de exportação do backup.'));
+      tx.onabort = () => fail(tx.error || new Error('Exportação de backup abortada.'));
+    });
   }
 
   async function savePreRestoreSnapshot(snapshot) {
@@ -452,7 +726,7 @@
     return record ? record.snapshot : null;
   }
 
-  async function replaceAllData(payloadData) {
+  async function replaceAllData(payloadData, activityMeta = null) {
     const db = await openDatabase();
     const targetStores = STORES.filter((s) => s !== 'meta');
 
@@ -474,6 +748,14 @@
           for (const item of items) {
             store.add(item);
           }
+        }
+        if (activityMeta) {
+          tx.objectStore('activity_logs').put(buildActivityEntry(
+            activityMeta.entityType || 'system',
+            activityMeta.entityId || 'restore',
+            activityMeta.action,
+            activityMeta.details
+          ));
         }
       } catch (err) {
         try { tx.abort(); } catch (_) { /* ignore */ }
@@ -522,9 +804,13 @@
     getProjectDependencies,
     deleteProjectSafely,
     addUnique,
+    addUniqueWithLog,
     putRecord,
+    putRecordWithLog,
     putWorkflowStagesAtomic,
     deleteRecord,
+    deleteRecordWithLog,
+    createProjectWithWorkflowAtomic,
     logActivity,
     exportAllData,
     savePreRestoreSnapshot,

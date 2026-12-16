@@ -216,13 +216,12 @@
               : `Status: ${updated.status}`
           });
         } else {
-          await DB.putRecord('workflow_stages', updated);
-          await DB.logActivity(
-            'workflow',
-            stage.projectId,
-            wasPendingReval && nextStatus === 'concluida' ? `Etapa ${stage.order} revalidada (${stage.name})` : `Etapa ${stage.order} (${stage.name})`,
-            `Status: ${updated.status}`
-          );
+          await DB.putRecordWithLog('workflow_stages', updated, {
+            entityType: 'workflow',
+            entityId: stage.projectId,
+            action: wasPendingReval && nextStatus === 'concluida' ? `Etapa ${stage.order} revalidada (${stage.name})` : `Etapa ${stage.order} (${stage.name})`,
+            details: `Status: ${updated.status}`
+          });
         }
         UI.showToast(
           isReopening

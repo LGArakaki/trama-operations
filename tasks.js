@@ -90,12 +90,10 @@
 
       try {
         if (isEdit) {
-          await DB.putRecord('tasks', record);
-          await DB.logActivity('task', record.id, 'Tarefa atualizada', record.title);
+          await DB.putRecordWithLog('tasks', record, { entityType: 'task', entityId: record.id, action: 'Tarefa atualizada', details: record.title });
           UI.showToast('Tarefa atualizada.', 'success');
         } else {
-          await DB.addUnique('tasks', record);
-          await DB.logActivity('task', record.id, 'Tarefa criada', record.title);
+          await DB.addUniqueWithLog('tasks', record, { entityType: 'task', entityId: record.id, action: 'Tarefa criada', details: record.title });
           UI.showToast('Tarefa criada.', 'success');
         }
         UI.closeModal();
@@ -207,8 +205,7 @@
         if (action === 'complete') {
           task.status = 'Concluída';
           task.completedAt = new Date().toISOString();
-          await DB.putRecord('tasks', task);
-          await DB.logActivity('task', task.id, 'Tarefa concluída', task.title);
+          await DB.putRecordWithLog('tasks', task, { entityType: 'task', entityId: task.id, action: 'Tarefa concluída', details: task.title });
           UI.showToast('Tarefa marcada como concluída.', 'success');
           reload();
         } else if (action === 'edit') {
@@ -216,8 +213,7 @@
         } else if (action === 'delete') {
           const ok = await UI.confirmAction('Excluir tarefa', `Excluir a tarefa "${task.title}"?`, 'Excluir');
           if (!ok) return;
-          await DB.deleteRecord('tasks', id);
-          await DB.logActivity('task', id, 'Tarefa excluída', task.title);
+          await DB.deleteRecordWithLog('tasks', id, { entityType: 'task', entityId: id, action: 'Tarefa excluída', details: task.title });
           UI.showToast('Tarefa excluída.', 'success');
           reload();
         }

@@ -1,8 +1,8 @@
 (function (root) {
   'use strict';
 
-  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.4';
-  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2', '1.0.3'];
+  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.5';
+  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'];
 
   const PROJECT_STATUSES = ['Planejamento', 'Em andamento', 'Em auditoria', 'Concluído', 'Pausado', 'Arquivado'];
   const PRIORITIES = ['Baixa', 'Média', 'Alta', 'Crítica'];
@@ -83,6 +83,49 @@
     return 0;
   }
 
+  function clonePayload(payload) {
+    return JSON.parse(JSON.stringify(payload));
+  }
+
+  function migrateFromLegacy10x(payload, sourceVersion) {
+    const cloned = clonePayload(payload);
+    if (!cloned.data || typeof cloned.data !== 'object' || Array.isArray(cloned.data)) {
+      return cloned;
+    }
+    cloned.data.projects = (Array.isArray(cloned.data.projects) ? cloned.data.projects : []).map((p) => ({
+      ...p,
+      reopenedAt: p.reopenedAt || '',
+      completedAt: p.completedAt || '',
+      history: Array.isArray(p.history) ? p.history : []
+    }));
+    cloned.data.workflow_stages = (Array.isArray(cloned.data.workflow_stages) ? cloned.data.workflow_stages : []).map((s) => ({
+      ...s,
+      revalidationRequired: s.revalidationRequired !== undefined ? s.revalidationRequired : null,
+      history: Array.isArray(s.history) ? s.history : []
+    }));
+    if (!Array.isArray(cloned.data.activity_logs) && ['1.0.0', '1.0.1', '1.0.2'].includes(sourceVersion)) {
+      cloned.data.activity_logs = [];
+    }
+    cloned.migratedFrom = sourceVersion;
+    cloned.schemaVersion = CURRENT_BACKUP_VERSION;
+    return cloned;
+  }
+
+  function migrateFrom103Or104(payload, sourceVersion) {
+    const cloned = clonePayload(payload);
+    cloned.migratedFrom = sourceVersion;
+    cloned.schemaVersion = CURRENT_BACKUP_VERSION;
+    return cloned;
+  }
+
+  const SUPPORTED_MIGRATIONS = {
+    '1.0.0': (p) => migrateFromLegacy10x(p, '1.0.0'),
+    '1.0.1': (p) => migrateFromLegacy10x(p, '1.0.1'),
+    '1.0.2': (p) => migrateFromLegacy10x(p, '1.0.2'),
+    '1.0.3': (p) => migrateFrom103Or104(p, '1.0.3'),
+    '1.0.4': (p) => migrateFrom103Or104(p, '1.0.4')
+  };
+
   function checkBackupCompatibility(payload) {
     const version = payload?.schemaVersion || payload?.appVersion;
     if (!version || typeof version !== 'string') {
@@ -91,6 +134,17 @@
         compatible: false,
         message: 'Versão do formato de backup ausente ou inválida.'
       };
+    }
+
+    if (payload?.appVersion && payload?.schemaVersion && payload.appVersion !== payload.schemaVersion && !payload.migratedFrom) {
+      const cmpPair = compareSemver(payload.appVersion, payload.schemaVersion);
+      if (cmpPair === null) {
+        return {
+          status: 'invalid',
+          compatible: false,
+          message: 'Versões de aplicativo e esquema inválidas no backup.'
+        };
+      }
     }
 
     const cmp = compareSemver(version, CURRENT_BACKUP_VERSION);
@@ -118,11 +172,11 @@
       };
     }
 
-    if (COMPATIBLE_PREVIOUS_VERSIONS.includes(version)) {
+    if (Object.prototype.hasOwnProperty.call(SUPPORTED_MIGRATIONS, version)) {
       return {
         status: 'previous_compatible',
         compatible: true,
-        message: `Backup de versão anterior compatível (v${version} → v${CURRENT_BACKUP_VERSION}).`
+        message: `Backup de versão anterior com migração explícita (v${version} → v${CURRENT_BACKUP_VERSION}).`
       };
     }
 
@@ -297,6 +351,44 @@
     return { valid: errors.length === 0, errors };
   }
 
+  function validateHistoryArray(history, contextLabel) {
+    const errors = [];
+    if (history === undefined) return errors;
+    if (!Array.isArray(history)) {
+      errors.push(`Histórico inválido em ${contextLabel}: deve ser uma lista.`);
+      return errors;
+    }
+    for (let i = 0; i < history.length; i += 1) {
+      const entry = history[i];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        errors.push(`Entrada histórica inválida em ${contextLabel} (posição ${i + 1}).`);
+        break;
+      }
+      if (!entry.action || !String(entry.action).trim()) {
+        errors.push(`Entrada histórica sem descrição de ação em ${contextLabel} (posição ${i + 1}).`);
+        break;
+      }
+      if (!entry.at || !isValidDateString(entry.at)) {
+        errors.push(`Entrada histórica com data inválida em ${contextLabel} (posição ${i + 1}).`);
+        break;
+      }
+    }
+    return errors;
+  }
+
+  function validateActivityLog(data) {
+    const errors = [];
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { valid: false, errors: ['Registro de histórico de atividade inválido.'] };
+    }
+    if (!data.id || !String(data.id).trim()) errors.push('ID do log de atividade é obrigatório.');
+    if (!data.entityType || !String(data.entityType).trim()) errors.push('Tipo de entidade do log é obrigatório.');
+    if (!data.entityId || !String(data.entityId).trim()) errors.push('ID da entidade do log é obrigatório.');
+    if (!data.action || !String(data.action).trim()) errors.push('Ação do log é obrigatória.');
+    if (!data.timestamp || !isValidDateString(data.timestamp)) errors.push('Timestamp válido do log é obrigatório.');
+    return { valid: errors.length === 0, errors };
+  }
+
   function validateBackupPayload(payload) {
     const errors = [];
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -314,24 +406,67 @@
       errors.push(compat.message);
     }
 
-    const requiredStores = ['projects', 'clients', 'workflow_stages', 'tasks', 'pending_items', 'audits', 'deliveries'];
+    const sourceVersion = payload.schemaVersion || payload.appVersion;
+    const requiredStores = [
+      'projects',
+      'clients',
+      'workflow_stages',
+      'tasks',
+      'pending_items',
+      'audits',
+      'deliveries',
+      'activity_logs'
+    ];
+
     if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {
       errors.push('Estrutura "data" ausente ou inválida no backup.');
       return { valid: false, compatibility: compat.status, compatibilityMessage: compat.message, errors };
     }
 
+    if (errors.length > 0) {
+      return {
+        valid: false,
+        compatibility: compat.status === 'future_unsupported' ? 'future_unsupported' : 'invalid',
+        compatibilityMessage: compat.message,
+        errors
+      };
+    }
+
+    const normalizedPayload = compat.status === 'previous_compatible' && SUPPORTED_MIGRATIONS[sourceVersion]
+      ? SUPPORTED_MIGRATIONS[sourceVersion](payload)
+      : clonePayload(payload);
+
     for (const store of requiredStores) {
-      if (!Array.isArray(payload.data[store])) {
-        errors.push(`Coleção "${store}" ausente ou inválida no backup.`);
+      if (!Array.isArray(normalizedPayload.data[store])) {
+        errors.push(`Coleção obrigatória "${store}" ausente ou inválida no backup.`);
       }
     }
 
-    if (payload.data.activity_logs !== undefined && !Array.isArray(payload.data.activity_logs)) {
-      errors.push('Coleção "activity_logs" deve ser uma lista.');
+    if (errors.length > 0) {
+      return { valid: false, compatibility: 'invalid', compatibilityMessage: errors[0], errors };
+    }
+
+    // Coerência das quantidades informadas (obrigatório na v1.0.5; validado se presente em versões anteriores)
+    if (sourceVersion === CURRENT_BACKUP_VERSION) {
+      if (!normalizedPayload.counts || typeof normalizedPayload.counts !== 'object' || Array.isArray(normalizedPayload.counts)) {
+        errors.push('Metadado "counts" ausente ou inválido no backup.');
+      } else {
+        for (const store of requiredStores) {
+          if (normalizedPayload.counts[store] !== normalizedPayload.data[store].length) {
+            errors.push(`Divergência de quantidade em "${store}": informado ${normalizedPayload.counts[store]}, encontrado ${normalizedPayload.data[store].length}.`);
+          }
+        }
+      }
+    } else if (normalizedPayload.counts && typeof normalizedPayload.counts === 'object' && !Array.isArray(normalizedPayload.counts)) {
+      for (const store of requiredStores) {
+        if (normalizedPayload.counts[store] !== undefined && normalizedPayload.counts[store] !== normalizedPayload.data[store].length) {
+          errors.push(`Divergência de quantidade em "${store}": informado ${normalizedPayload.counts[store]}, encontrado ${normalizedPayload.data[store].length}.`);
+        }
+      }
     }
 
     if (errors.length > 0) {
-      return { valid: false, compatibility: compat.status === 'future_unsupported' ? 'future_unsupported' : 'invalid', compatibilityMessage: compat.message, errors };
+      return { valid: false, compatibility: 'invalid', compatibilityMessage: errors[0], errors };
     }
 
     const validators = {
@@ -341,14 +476,15 @@
       tasks: validateTask,
       pending_items: validatePending,
       audits: validateAudit,
-      deliveries: validateDelivery
+      deliveries: validateDelivery,
+      activity_logs: validateActivityLog
     };
 
     const idSets = {};
     for (const store of requiredStores) {
       const seen = new Set();
       idSets[store] = seen;
-      const items = payload.data[store];
+      const items = normalizedPayload.data[store];
       for (let i = 0; i < items.length; i += 1) {
         const rec = items[i];
         const check = validators[store](rec);
@@ -359,6 +495,13 @@
         if (seen.has(rec.id)) {
           errors.push(`ID duplicado "${rec.id}" encontrado na coleção "${store}".`);
           break;
+        }
+        if (store === 'projects' || store === 'workflow_stages') {
+          const histErrors = validateHistoryArray(rec.history, `${store} "${rec.id}"`);
+          if (histErrors.length > 0) {
+            errors.push(histErrors[0]);
+            break;
+          }
         }
         seen.add(rec.id);
       }
@@ -371,7 +514,7 @@
     const clientIds = idSets.clients;
     const projectIds = idSets.projects;
 
-    for (const proj of payload.data.projects) {
+    for (const proj of normalizedPayload.data.projects) {
       if (proj.clientId && !clientIds.has(proj.clientId)) {
         errors.push(`Projeto "${proj.id}" referencia cliente inexistente ("${proj.clientId}").`);
       }
@@ -379,9 +522,33 @@
 
     const projectLinkedStores = ['workflow_stages', 'tasks', 'pending_items', 'audits', 'deliveries'];
     for (const store of projectLinkedStores) {
-      for (const item of payload.data[store]) {
+      for (const item of normalizedPayload.data[store]) {
         if (!projectIds.has(item.projectId)) {
           errors.push(`Registro "${item.id}" em "${store}" referencia projeto inexistente ("${item.projectId}").`);
+          break;
+        }
+      }
+    }
+
+    // Integridade do fluxo de 8 etapas por projeto e ausência de ordens duplicadas
+    const stagesByProject = new Map();
+    for (const proj of normalizedPayload.data.projects) {
+      stagesByProject.set(proj.id, new Set());
+    }
+    for (const st of normalizedPayload.data.workflow_stages) {
+      const orderSet = stagesByProject.get(st.projectId);
+      if (orderSet) {
+        if (orderSet.has(st.order)) {
+          errors.push(`Ordem de etapa duplicada (${st.order}) no projeto "${st.projectId}".`);
+          break;
+        }
+        orderSet.add(st.order);
+      }
+    }
+    if (errors.length === 0) {
+      for (const [projId, orderSet] of stagesByProject.entries()) {
+        if (orderSet.size !== 8) {
+          errors.push(`Fluxo incompleto no projeto "${projId}": encontradas ${orderSet.size} de 8 etapas obrigatórias.`);
           break;
         }
       }
@@ -391,6 +558,7 @@
       valid: errors.length === 0,
       compatibility: errors.length === 0 ? compat.status : 'invalid',
       compatibilityMessage: errors.length === 0 ? compat.message : errors[0],
+      migratedPayload: errors.length === 0 ? normalizedPayload : null,
       errors
     };
   }
@@ -414,6 +582,7 @@
     isValidDateString,
     isOverdue,
     compareSemver,
+    SUPPORTED_MIGRATIONS,
     checkBackupCompatibility,
     validateProject,
     validateClient,
@@ -422,6 +591,8 @@
     validateAudit,
     validateDelivery,
     validateWorkflowStage,
+    validateActivityLog,
+    validateHistoryArray,
     validateStageCompletion,
     validateProjectCompletion,
     validateBackupPayload

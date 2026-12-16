@@ -85,8 +85,7 @@
       }
 
       try {
-        await DB.addUnique('audits', record);
-        await DB.logActivity('audit', record.id, `Auditoria: ${record.decision}`, record.itemChecked);
+        await DB.addUniqueWithLog('audits', record, { entityType: 'audit', entityId: record.id, action: `Auditoria: ${record.decision}`, details: record.itemChecked });
         UI.showToast('Verificação de auditoria registrada.', 'success');
         UI.closeModal();
         if (onSaved) onSaved();
@@ -153,8 +152,7 @@
         const id = btn.getAttribute('data-aud-del');
         const ok = await UI.confirmAction('Excluir registro de auditoria', `Deseja excluir a verificação ${id}?`, 'Excluir');
         if (!ok) return;
-        await DB.deleteRecord('audits', id);
-        await DB.logActivity('audit', id, 'Registro de auditoria excluído', id);
+        await DB.deleteRecordWithLog('audits', id, { entityType: 'audit', entityId: id, action: 'Registro de auditoria excluído', details: id });
         UI.showToast('Registro excluído.', 'success');
         reload();
       });

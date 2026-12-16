@@ -106,12 +106,10 @@
 
       try {
         if (isEdit) {
-          await DB.putRecord('deliveries', record);
-          await DB.logActivity('delivery', record.id, 'Entrega atualizada', record.contentSummary);
+          await DB.putRecordWithLog('deliveries', record, { entityType: 'delivery', entityId: record.id, action: 'Entrega atualizada', details: record.contentSummary });
           UI.showToast('Entrega atualizada.', 'success');
         } else {
-          await DB.addUnique('deliveries', record);
-          await DB.logActivity('delivery', record.id, 'Entrega registrada', record.contentSummary);
+          await DB.addUniqueWithLog('deliveries', record, { entityType: 'delivery', entityId: record.id, action: 'Entrega registrada', details: record.contentSummary });
           UI.showToast('Entrega registrada localmente.', 'success');
         }
         UI.closeModal();
@@ -196,8 +194,7 @@
         } else if (action === 'delete') {
           const ok = await UI.confirmAction('Excluir entrega', `Deseja excluir o registro de entrega ${item.id}?`, 'Excluir');
           if (!ok) return;
-          await DB.deleteRecord('deliveries', id);
-          await DB.logActivity('delivery', id, 'Entrega excluída', item.contentSummary);
+          await DB.deleteRecordWithLog('deliveries', id, { entityType: 'delivery', entityId: id, action: 'Entrega excluída', details: item.contentSummary });
           UI.showToast('Entrega excluída.', 'success');
           reload();
         }

@@ -132,8 +132,18 @@
       );
       if (!ok) return;
       try {
-        await DB.replaceAllData(savedSafety.data);
-        await DB.logActivity('system', 'restore', 'Cópia de segurança restaurada', savedSafety.exportedAt);
+        const safetyCheck = V.validateBackupPayload(savedSafety);
+        if (!safetyCheck.valid) {
+          UI.showToast(`Cópia de segurança inválida: ${safetyCheck.errors.join(' ')}`, 'error');
+          return;
+        }
+        const safetyData = (safetyCheck.migratedPayload || savedSafety).data;
+        await DB.replaceAllData(safetyData, {
+          entityType: 'system',
+          entityId: 'restore',
+          action: 'Cópia de segurança restaurada',
+          details: savedSafety.exportedAt
+        });
         UI.showToast('Cópia de segurança anterior restaurada.', 'success');
         render(container, topbarActions);
       } catch (err) {
@@ -190,10 +200,15 @@
         return;
       }
 
-      // 2. Executar substituição em transação única IndexedDB
+      // 2. Executar substituição em transação única IndexedDB (com histórico atômico)
       try {
-        await DB.replaceAllData(parsed.data);
-        await DB.logActivity('system', 'restore', 'Backup restaurado', `${file.name} (${d.projects.length} projetos)`);
+        const restoredPayload = check.migratedPayload || parsed;
+        await DB.replaceAllData(restoredPayload.data, {
+          entityType: 'system',
+          entityId: 'restore',
+          action: 'Backup restaurado',
+          details: `${file.name} (${restoredPayload.data.projects.length} projetos)`
+        });
         UI.showToast('Backup restaurado! A cópia de segurança anterior foi baixada para sua pasta de Downloads.', 'success');
         render(container, topbarActions);
       } catch (err) {
