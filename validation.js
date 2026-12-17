@@ -1,8 +1,9 @@
 (function (root) {
   'use strict';
 
-  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.5';
-  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'];
+  const CURRENT_BACKUP_VERSION = root.TRAMA_VERSION || '1.0.6';
+  const CURRENT_DB_VERSION = root.TRAMA_DB_VERSION || 1;
+  const COMPATIBLE_PREVIOUS_VERSIONS = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.0.5'];
 
   const PROJECT_STATUSES = ['Planejamento', 'Em andamento', 'Em auditoria', 'Concluído', 'Pausado', 'Arquivado'];
   const PRIORITIES = ['Baixa', 'Média', 'Alta', 'Crítica'];
@@ -111,7 +112,7 @@
     return cloned;
   }
 
-  function migrateFrom103Or104(payload, sourceVersion) {
+  function migrateFrom103To105(payload, sourceVersion) {
     const cloned = clonePayload(payload);
     cloned.migratedFrom = sourceVersion;
     cloned.schemaVersion = CURRENT_BACKUP_VERSION;
@@ -122,13 +123,50 @@
     '1.0.0': (p) => migrateFromLegacy10x(p, '1.0.0'),
     '1.0.1': (p) => migrateFromLegacy10x(p, '1.0.1'),
     '1.0.2': (p) => migrateFromLegacy10x(p, '1.0.2'),
-    '1.0.3': (p) => migrateFrom103Or104(p, '1.0.3'),
-    '1.0.4': (p) => migrateFrom103Or104(p, '1.0.4')
+    '1.0.3': (p) => migrateFrom103To105(p, '1.0.3'),
+    '1.0.4': (p) => migrateFrom103To105(p, '1.0.4'),
+    '1.0.5': (p) => migrateFrom103To105(p, '1.0.5')
   };
 
   function checkBackupCompatibility(payload) {
-    const version = payload?.schemaVersion || payload?.appVersion;
-    if (!version || typeof version !== 'string') {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: 'Estrutura do backup inválida.'
+      };
+    }
+
+    const { appVersion, schemaVersion, dbVersion, migratedFrom } = payload;
+
+    // Validação explícita de dbVersion
+    if (typeof dbVersion !== 'number' || !Number.isInteger(dbVersion) || dbVersion < 1) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: `Versão de banco inválida no backup ("${dbVersion}").`
+      };
+    }
+    if (dbVersion > CURRENT_DB_VERSION) {
+      return {
+        status: 'future_unsupported',
+        compatible: false,
+        message: `Backup de versão de banco futura não suportada (banco v${dbVersion}). Atualize o TRAMA OPERATIONS antes de restaurar.`
+      };
+    }
+    if (dbVersion !== CURRENT_DB_VERSION) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: `Versão de banco incompatível (banco v${dbVersion}; esperado v${CURRENT_DB_VERSION}).`
+      };
+    }
+
+    // Regras explícitas para appVersion e schemaVersion
+    const hasApp = typeof appVersion === 'string' && appVersion.trim().length > 0;
+    const hasSchema = typeof schemaVersion === 'string' && schemaVersion.trim().length > 0;
+
+    if (!hasApp && !hasSchema) {
       return {
         status: 'invalid',
         compatible: false,
@@ -136,54 +174,77 @@
       };
     }
 
-    if (payload?.appVersion && payload?.schemaVersion && payload.appVersion !== payload.schemaVersion && !payload.migratedFrom) {
-      const cmpPair = compareSemver(payload.appVersion, payload.schemaVersion);
-      if (cmpPair === null) {
+    if (hasApp && compareSemver(appVersion, CURRENT_BACKUP_VERSION) === null) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: `Formato de appVersion inválido no backup ("${appVersion}").`
+      };
+    }
+
+    if (hasSchema && compareSemver(schemaVersion, CURRENT_BACKUP_VERSION) === null) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: `Formato de schemaVersion inválido no backup ("${schemaVersion}").`
+      };
+    }
+
+    // Para esquemas >= 1.0.5, ambos appVersion e schemaVersion são obrigatórios
+    const refVersion = hasSchema ? schemaVersion : appVersion;
+    if (compareSemver(refVersion, '1.0.5') >= 0 && (!hasApp || !hasSchema)) {
+      return {
+        status: 'invalid',
+        compatible: false,
+        message: 'Backups v1.0.5 ou superiores exigem os campos appVersion e schemaVersion.'
+      };
+    }
+
+    // Rejeitar divergência silenciosa entre appVersion e schemaVersion
+    if (hasApp && hasSchema && appVersion !== schemaVersion) {
+      const validMigrated =
+        typeof migratedFrom === 'string' &&
+        Object.prototype.hasOwnProperty.call(SUPPORTED_MIGRATIONS, migratedFrom) &&
+        appVersion === migratedFrom &&
+        schemaVersion === CURRENT_BACKUP_VERSION;
+      if (!validMigrated) {
         return {
           status: 'invalid',
           compatible: false,
-          message: 'Versões de aplicativo e esquema inválidas no backup.'
+          message: `Inconsistência de versões no backup: appVersion "${appVersion}" diverge de schemaVersion "${schemaVersion}".`
         };
       }
     }
 
-    const cmp = compareSemver(version, CURRENT_BACKUP_VERSION);
-    if (cmp === null) {
-      return {
-        status: 'invalid',
-        compatible: false,
-        message: `Formato de versão inválido no backup ("${version}").`
-      };
-    }
-
-    if (cmp > 0 || (typeof payload.dbVersion === 'number' && payload.dbVersion > 1)) {
+    const cmp = compareSemver(refVersion, CURRENT_BACKUP_VERSION);
+    if (cmp > 0) {
       return {
         status: 'future_unsupported',
         compatible: false,
-        message: `Backup de versão futura não suportada (${version}, banco v${payload.dbVersion}). Atualize o TRAMA OPERATIONS antes de restaurar.`
+        message: `Backup de versão futura não suportada (${refVersion}, banco v${dbVersion}). Atualize o TRAMA OPERATIONS antes de restaurar.`
       };
     }
 
-    if (version === CURRENT_BACKUP_VERSION) {
+    if (refVersion === CURRENT_BACKUP_VERSION) {
       return {
         status: 'compatible',
         compatible: true,
-        message: `Backup compatível (v${version}).`
+        message: `Backup compatível (v${refVersion}).`
       };
     }
 
-    if (Object.prototype.hasOwnProperty.call(SUPPORTED_MIGRATIONS, version)) {
+    if (Object.prototype.hasOwnProperty.call(SUPPORTED_MIGRATIONS, refVersion)) {
       return {
         status: 'previous_compatible',
         compatible: true,
-        message: `Backup de versão anterior com migração explícita (v${version} → v${CURRENT_BACKUP_VERSION}).`
+        message: `Backup de versão anterior com migração explícita (v${refVersion} → v${CURRENT_BACKUP_VERSION}).`
       };
     }
 
     return {
       status: 'invalid',
       compatible: false,
-      message: `Versão de backup desconhecida ou sem migração implementada ("${version}").`
+      message: `Versão de backup desconhecida ou sem migração implementada ("${refVersion}").`
     };
   }
 
@@ -351,9 +412,14 @@
     return { valid: errors.length === 0, errors };
   }
 
-  function validateHistoryArray(history, contextLabel) {
+  function validateHistoryArray(history, contextLabel, options = {}) {
     const errors = [];
-    if (history === undefined) return errors;
+    if (history === undefined || history === null) {
+      if (options.required) {
+        errors.push(`Histórico obrigatório ausente em ${contextLabel}.`);
+      }
+      return errors;
+    }
     if (!Array.isArray(history)) {
       errors.push(`Histórico inválido em ${contextLabel}: deve ser uma lista.`);
       return errors;
@@ -446,8 +512,10 @@
       return { valid: false, compatibility: 'invalid', compatibilityMessage: errors[0], errors };
     }
 
-    // Coerência das quantidades informadas (obrigatório na v1.0.5; validado se presente em versões anteriores)
-    if (sourceVersion === CURRENT_BACKUP_VERSION) {
+    const requireStrictSchema = compareSemver(sourceVersion, '1.0.5') >= 0;
+
+    // Coerência das quantidades informadas (obrigatório a partir da v1.0.5; validado se presente em versões anteriores)
+    if (requireStrictSchema) {
       if (!normalizedPayload.counts || typeof normalizedPayload.counts !== 'object' || Array.isArray(normalizedPayload.counts)) {
         errors.push('Metadado "counts" ausente ou inválido no backup.');
       } else {
@@ -497,7 +565,7 @@
           break;
         }
         if (store === 'projects' || store === 'workflow_stages') {
-          const histErrors = validateHistoryArray(rec.history, `${store} "${rec.id}"`);
+          const histErrors = validateHistoryArray(rec.history, `${store} "${rec.id}"`, { required: requireStrictSchema });
           if (histErrors.length > 0) {
             errors.push(histErrors[0]);
             break;
@@ -530,7 +598,8 @@
       }
     }
 
-    // Integridade do fluxo de 8 etapas por projeto e ausência de ordens duplicadas
+    // Integridade do fluxo de 8 etapas oficiais por projeto (ordem, key, name e ausência de duplicatas)
+    const officialByOrder = new Map(WORKFLOW_STAGES.map((w) => [w.order, w]));
     const stagesByProject = new Map();
     for (const proj of normalizedPayload.data.projects) {
       stagesByProject.set(proj.id, new Set());
@@ -540,6 +609,19 @@
       if (orderSet) {
         if (orderSet.has(st.order)) {
           errors.push(`Ordem de etapa duplicada (${st.order}) no projeto "${st.projectId}".`);
+          break;
+        }
+        const official = officialByOrder.get(st.order);
+        if (!official) {
+          errors.push(`Ordem de etapa inválida (${st.order}) no projeto "${st.projectId}".`);
+          break;
+        }
+        if (st.key !== official.key) {
+          errors.push(`Etapa ${st.order} do projeto "${st.projectId}" possui key inválida ("${st.key}", esperado "${official.key}").`);
+          break;
+        }
+        if (st.name !== official.name) {
+          errors.push(`Etapa ${st.order} do projeto "${st.projectId}" possui nome inválido ("${st.name}", esperado "${official.name}").`);
           break;
         }
         orderSet.add(st.order);
@@ -565,6 +647,7 @@
 
   const api = {
     CURRENT_BACKUP_VERSION,
+    CURRENT_DB_VERSION,
     COMPATIBLE_PREVIOUS_VERSIONS,
     PROJECT_STATUSES,
     PRIORITIES,

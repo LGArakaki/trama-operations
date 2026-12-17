@@ -127,7 +127,7 @@
   async function bootstrap() {
     const versionEl = document.getElementById('app-version-label');
     if (versionEl) {
-      versionEl.textContent = `v${root.TRAMA_VERSION || '1.0.5'}`;
+      versionEl.textContent = `v${root.TRAMA_VERSION || '1.0.6'}`;
     }
 
     await root.TramaDB.openDatabase();

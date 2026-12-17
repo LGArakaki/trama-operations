@@ -3,7 +3,7 @@
 
   const DB_NAME = root.TRAMA_DB_NAME || 'trama_operations_db';
   const DB_VERSION = root.TRAMA_DB_VERSION || 1;
-  const APP_VERSION = root.TRAMA_VERSION || '1.0.5';
+  const APP_VERSION = root.TRAMA_VERSION || '1.0.6';
   const STORES = [
     'projects',
     'clients',
